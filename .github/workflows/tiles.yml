@@ -53,7 +53,7 @@ jobs:
           sudo docker image prune --all --force || true
           df -h / /mnt
           # Le plus grand des deux disques sert au travail
-          if [ "$(df --output=avail /mnt | tail -1)" -gt "$(df --output=avail / | tail -1)" ]; then W=/mnt/work; else W=$HOME/work; fi
+          if [ "$(df --output=avail /mnt | tail -1)" -gt "$(df --output=avail / | tail -1)" ]; then W=/mnt/work; else W=$HOME/vbuild; fi
           sudo mkdir -p "$W" && sudo chown "$USER" "$W" && echo "WORK=$W" >> "$GITHUB_ENV"
       - name: Outils
         run: |

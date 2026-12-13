@@ -16,7 +16,7 @@ echo "== Jeu $DS : $SOURCES"
 PBFS=()
 for src in $SOURCES; do
   f="$(echo "$src" | tr '/' '_').osm.pbf"
-  curl -sSfL --retry 5 --retry-delay 30 -o "$f" "https://download.geofabrik.de/${src}-latest.osm.pbf"
+  curl -sSfL --retry 10 --retry-all-errors --retry-delay 60 --connect-timeout 30 -o "$f" "https://download.geofabrik.de/${src}-latest.osm.pbf"
   ls -l "$f"
   PBFS+=("$f")
 done
