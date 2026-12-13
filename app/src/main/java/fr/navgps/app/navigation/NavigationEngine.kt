@@ -1,0 +1,341 @@
+package fr.navgps.app.navigation
+
+import fr.navgps.app.core.Geo
+import fr.navgps.app.core.LatLon
+import fr.navgps.app.routing.Maneuver
+import fr.navgps.app.routing.ManeuverType
+import fr.navgps.app.routing.Route
+import fr.navgps.app.routing.TravelMode
+import kotlin.math.max
+import kotlin.math.min
+
+/** Position brute reçue du GPS. */
+data class Fix(
+    val position: LatLon,
+    val bearing: Float?,
+    val speedMps: Float?,
+    val accuracyM: Float,
+    val timeMillis: Long,
+)
+
+/** État de navigation calculé à chaque position. */
+data class NavProgress(
+    /** position calée sur l'itinéraire (ou brute si hors itinéraire) */
+    val displayPosition: LatLon,
+    val displayBearing: Double,
+    val onRoute: Boolean,
+    val alongMeters: Double,
+    val remainingMeters: Double,
+    val remainingMillis: Long,
+    val nextManeuver: Maneuver?,
+    val distanceToNextManeuver: Double,
+    /** manœuvre qui suit la prochaine (pour l'aperçu « puis ») */
+    val thenManeuver: Maneuver?,
+    val remainingLine: List<LatLon>,
+    val speedKmh: Int,
+    val arrived: Boolean,
+    /** Vitesse maximale autorisée sur le tronçon actuel (km/h), si connue. */
+    val speedLimitKmh: Int? = null,
+    /** Dépassement de la vitesse autorisée (au-delà de la tolérance réglée). */
+    val overSpeed: Boolean = false,
+    /** Distance jusqu'au prochain radar (m), s'il est proche. */
+    val nextCameraMeters: Double? = null,
+    /** Mode « zones de danger » (France) : distance restante dans la zone, si on y est. */
+    val dangerZoneRemaining: Double? = null,
+)
+
+/** Événements produits par le moteur. */
+sealed class NavEvent {
+    data class Speak(val text: String, val urgent: Boolean = false) : NavEvent()
+    data class RerouteNeeded(val from: LatLon, val bearing: Double?) : NavEvent()
+    data object Arrived : NavEvent()
+    /** Bip d'avertissement (radar / zone de danger). */
+    data object Beep : NavEvent()
+}
+
+/**
+ * Suivi de l'itinéraire : calage sur la route (map-matching le long de l'itinéraire),
+ * détection d'écart, annonces vocales graduées.
+ * Classe pure Kotlin (sans dépendance Android) : testable sur JVM.
+ */
+class NavigationEngine(
+    route: Route,
+    private val phrases: InstructionPhrases = InstructionPhrases(),
+) {
+    var route: Route = route
+        private set
+
+    private var lastAlong = 0.0
+    private var lastSegment = 0
+    private var offRouteCount = 0
+    private var lastRerouteAt = 0L
+    private val spoken = HashMap<Int, MutableSet<Int>>() // index manœuvre -> paliers annoncés
+    private var arrivedAnnounced = false
+    private var startAnnounced = false
+
+    private val mode get() = route.mode
+
+    /**
+     * Simulation : la position suit exactement l'itinéraire, donc pas de détection
+     * d'écart ni de recalcul (un recalcul pendant la simulation remplaçait la route
+     * sous les pieds de la simulation).
+     */
+    var simulated = false
+
+    // --- Réglages ---
+    /** Radars de l'itinéraire (distances depuis le départ) ; vidé après un recalcul jusqu'à la nouvelle liste. */
+    var cameras: List<fr.navgps.app.routing.RoutePoi> = emptyList()
+        set(v) { field = v; zones = dangerZones(v) }
+    var cameraAlerts = true
+    /**
+     * true (défaut, obligatoire en France) : on ne signale pas l'emplacement exact des radars mais des
+     * « zones de danger » : 4 km sur autoroute et voie rapide, 2 km sur route, 300 m en ville.
+     */
+    var dangerZoneMode = true
+    private var zones: List<ClosedFloatingPointRange<Double>> = emptyList()
+    private val zoneAnnounced = HashSet<Int>()
+    /** Tolérance de l'alerte de vitesse (km/h) ; null = alerte désactivée. */
+    var speedTolerance: Int? = 5
+    var laneVoice = true
+    var longStretchVoice = true
+
+    private val cameraAnnounced = HashSet<Int>()
+    private var overCount = 0
+    private var lastSpeedAlertAt = Long.MIN_VALUE / 2
+
+    /** Distance parcourue sur l'itinéraire (dernier point sûr). */
+    val alongMeters: Double get() = lastAlong
+
+    /** Hors de l'itinéraire depuis plusieurs positions. */
+    val isOffRoute: Boolean get() = offRouteCount >= 3
+
+    fun replaceRoute(newRoute: Route) {
+        route = newRoute
+        lastAlong = 0.0
+        lastSegment = 0
+        offRouteCount = 0
+        spoken.clear(); longAnnounced.clear()
+        cameras = emptyList(); cameraAnnounced.clear(); zoneAnnounced.clear()
+        startAnnounced = true // pas de « départ » après un recalcul
+    }
+
+    private val longAnnounced = HashSet<Int>()
+
+    /** Repositionne le suivi (simulation : recommencer, reculer, avancer). */
+    fun seekTo(along: Double) {
+        val cumul = route.cumulative
+        lastAlong = along.coerceIn(0.0, cumul.last())
+        lastSegment = cumul.indexOfFirst { it > lastAlong }.let { if (it <= 0) 0 else it - 1 }
+        offRouteCount = 0
+        spoken.clear(); longAnnounced.clear()
+        route.maneuvers.forEachIndexed { i, m -> if (m.atMeters <= lastAlong + 2) { spoken[i] = mutableSetOf(0, 1, 2); longAnnounced += i } }
+        arrivedAnnounced = false
+        startAnnounced = true
+        cameraAnnounced.clear(); zoneAnnounced.clear()
+        zones.forEachIndexed { i, z -> if (z.start < lastAlong) zoneAnnounced += i }
+        cameras.forEachIndexed { i, c -> if (c.atMeters < lastAlong) cameraAnnounced += i }
+    }
+
+    fun update(fix: Fix, emit: (NavEvent) -> Unit): NavProgress {
+        val pts = route.points
+        val cumul = route.cumulative
+        val speed = (fix.speedMps ?: 0f).toDouble()
+        if (pts.size < 2 || cumul.size != pts.size) return degenerate(fix, speed, emit)
+
+        // 1) Recherche de la projection dans une fenêtre autour du dernier segment
+        //    (évite de « sauter » sur une portion parallèle de l'itinéraire).
+        val window = if (mode == TravelMode.CAR) 60 else 30
+        val heading = fix.bearing?.toDouble()?.takeIf { speed > 2 }
+        var proj = Geo.project(fix.position, pts, cumul, max(0, lastSegment - 3), min(pts.size - 1, lastSegment + window), heading)
+        if (proj == null || proj.offsetMeters > 60) {
+            Geo.project(fix.position, pts, cumul, heading = heading)?.let { full ->
+                if (proj == null || full.offsetMeters < proj!!.offsetMeters) proj = full
+            }
+        }
+        val p = proj ?: return degenerate(fix, speed, emit)
+
+        // 2) Écart à l'itinéraire : seuil dépendant du mode et de la précision GPS
+        val tolerance = (if (mode == TravelMode.CAR) 35.0 else 25.0) + min(fix.accuracyM.toDouble(), 40.0)
+        val headingMismatch = fix.bearing != null && speed > 4 &&
+            kotlin.math.abs(Geo.angleDiff(fix.bearing.toDouble(), p.segmentBearing)) > 120
+        val off = !simulated && (p.offsetMeters > tolerance || headingMismatch)
+        offRouteCount = if (off) offRouteCount + 1 else 0
+        val onRoute = offRouteCount < 3
+
+        if (!onRoute && fix.timeMillis - lastRerouteAt > 4_000) {
+            lastRerouteAt = fix.timeMillis
+            emit(NavEvent.RerouteNeeded(fix.position, fix.bearing?.toDouble()))
+        }
+
+        if (onRoute) {
+            // Interdire les retours en arrière dus au bruit GPS (sauf demi-tour franc)
+            if (p.alongMeters >= lastAlong - 15) {
+                lastAlong = max(lastAlong, p.alongMeters)
+                lastSegment = p.segmentIndex
+            }
+        }
+
+        val along = if (onRoute) lastAlong else p.alongMeters
+        val total = route.distanceMeters.coerceAtLeast(cumul.lastOrNull() ?: 0.0)
+        val remaining = (cumul.last() - along).coerceAtLeast(0.0)
+        val remainingMillis = if (total > 0) (route.durationMillis * (remaining / total)).toLong() else 0L
+
+        val nextIdx = route.maneuvers.indexOfFirst { it.atMeters > along + 2 && it.type != ManeuverType.DEPART }
+        val next = route.maneuvers.getOrNull(nextIdx)
+        val then = if (nextIdx >= 0) route.maneuvers.getOrNull(nextIdx + 1) else null
+        val distToNext = next?.let { (it.atMeters - along).coerceAtLeast(0.0) } ?: remaining
+
+        // 3) Annonces vocales
+        if (!startAnnounced) {
+            startAnnounced = true
+            emit(NavEvent.Speak(phrases.start(route, next, distToNext)))
+            if (nextIdx >= 0) {
+                longAnnounced += nextIdx
+                // La première consigne vient d'être dite : ne pas la répéter aussitôt
+                val done = spoken.getOrPut(nextIdx) { mutableSetOf() }
+                done += 0
+                if (distToNext < (if (mode == TravelMode.CAR) 400.0 else 80.0)) done += 1
+            }
+        }
+        val arrived = remaining < (if (mode == TravelMode.CAR) 25.0 else 12.0)
+        if (arrived && !arrivedAnnounced) {
+            arrivedAnnounced = true
+            emit(NavEvent.Speak(phrases.arrived(), urgent = true))
+            emit(NavEvent.Arrived)
+        } else if (onRoute && next != null && !arrived) {
+            // Longue portion : annoncer la distance à parcourir et l'heure de la prochaine direction
+            val longMin = if (mode == TravelMode.CAR) 5_000.0 else 1_500.0
+            val prev = route.maneuvers.getOrNull(nextIdx - 1)
+            if (longStretchVoice && distToNext > longMin && nextIdx !in longAnnounced && (prev == null || along - prev.atMeters > 30)) {
+                longAnnounced += nextIdx
+                val millis = if (remaining > 0) (remainingMillis * (distToNext / remaining)).toLong() else 0L
+                emit(NavEvent.Speak(phrases.longStretch(prev?.streetName ?: "", next, distToNext, millis)))
+            } else announce(nextIdx, next, then, distToNext, speed, emit)
+        }
+
+        // 3 bis) Limite de vitesse et radars (voiture)
+        val limit = if (mode == TravelMode.CAR && onRoute) route.spanAt(route.maxSpeeds, lastSegment)?.value?.toIntOrNull()?.takeIf { it in 5..150 } else null
+        val kmh = (speed * 3.6).toInt()
+        val tol = speedTolerance
+        val over = limit != null && tol != null && kmh > limit + tol
+        overCount = if (over) overCount + 1 else 0
+        if (overCount == 2 && fix.timeMillis - lastSpeedAlertAt > 60_000) {
+            lastSpeedAlertAt = fix.timeMillis
+            emit(NavEvent.Speak("Attention, vitesse limitée à $limit.", urgent = true))
+        }
+        var camDist: Double? = null
+        var zoneLeft: Double? = null
+        if (mode == TravelMode.CAR && dangerZoneMode) {
+            val zi = zones.indexOfFirst { along in it }
+            if (zi >= 0) {
+                zoneLeft = zones[zi].endInclusive - along
+                if (cameraAlerts && zi !in zoneAnnounced) {
+                    zoneAnnounced += zi
+                    emit(NavEvent.Beep)
+                    emit(NavEvent.Speak("Zone de danger sur ${Format.distanceSpoken(zones[zi].endInclusive - along)}. Soyez prudent.", urgent = false))
+                }
+            }
+        } else if (mode == TravelMode.CAR) {
+            val ci = cameras.indexOfFirst { it.atMeters > along - 5 }
+            if (ci >= 0) {
+                val d = cameras[ci].atMeters - along
+                if (d < 1_500) camDist = d
+                // Bien avant : au moins 800 m, ou 30 secondes de route
+                val warn = maxOf(800.0, speed * 30)
+                if (cameraAlerts && d <= warn && ci !in cameraAnnounced) {
+                    cameraAnnounced += ci
+                    emit(NavEvent.Beep)
+                    val ctl = cameras[ci].name.toIntOrNull()?.let { ", contrôle à $it" } ?: ""
+                    emit(NavEvent.Speak("Radar dans ${Format.distanceSpoken(d)}$ctl.", urgent = false))
+                }
+            }
+        }
+
+        // 4) Position affichée : calée sur la route quand on la suit
+        val displayPos = if (onRoute) Geo.pointAt(pts, cumul, along) else fix.position
+        val displayBearing = when {
+            onRoute -> p.segmentBearing
+            fix.bearing != null -> fix.bearing.toDouble()
+            else -> p.segmentBearing
+        }
+
+        return NavProgress(
+            displayPosition = displayPos,
+            displayBearing = displayBearing,
+            onRoute = onRoute,
+            alongMeters = along,
+            remainingMeters = remaining,
+            remainingMillis = remainingMillis,
+            nextManeuver = next,
+            distanceToNextManeuver = distToNext,
+            thenManeuver = then,
+            remainingLine = Geo.remainder(pts, cumul, along),
+            speedKmh = kmh,
+            arrived = arrived,
+            speedLimitKmh = limit,
+            overSpeed = over,
+            nextCameraMeters = camDist,
+            dangerZoneRemaining = zoneLeft,
+        )
+    }
+
+    private fun dangerZones(cams: List<fr.navgps.app.routing.RoutePoi>) = fr.navgps.app.routing.DangerZones.compute(route, cams)
+
+    /** Itinéraire sans géométrie exploitable (départ ≈ arrivée) : on considère l'arrivée atteinte. */
+    private fun degenerate(fix: Fix, speed: Double, emit: (NavEvent) -> Unit): NavProgress {
+        val end = route.points.lastOrNull() ?: fix.position
+        val remaining = Geo.distance(fix.position, end)
+        val arrived = remaining < (if (mode == TravelMode.CAR) 60.0 else 30.0)
+        if (arrived && !arrivedAnnounced) {
+            arrivedAnnounced = true
+            emit(NavEvent.Speak(phrases.arrived(), urgent = true))
+            emit(NavEvent.Arrived)
+        }
+        return NavProgress(
+            displayPosition = fix.position,
+            displayBearing = fix.bearing?.toDouble() ?: 0.0,
+            onRoute = arrived,
+            alongMeters = lastAlong,
+            remainingMeters = remaining,
+            remainingMillis = 0L,
+            nextManeuver = null,
+            distanceToNextManeuver = remaining,
+            thenManeuver = null,
+            remainingLine = listOf(fix.position, end),
+            speedKmh = (speed * 3.6).toInt(),
+            arrived = arrived,
+        )
+    }
+
+    /** Paliers d'annonce : 0 = lointain, 1 = préparation, 2 = imminent. */
+    private fun announce(
+        idx: Int, m: Maneuver, then: Maneuver?, dist: Double, speedMps: Double, emit: (NavEvent) -> Unit,
+    ) {
+        val done = spoken.getOrPut(idx) { mutableSetOf() }
+        val thresholds = if (mode == TravelMode.CAR) {
+            val fast = speedMps > 22 // > ~80 km/h
+            Triple(if (fast) 2000.0 else 1000.0, if (fast) 800.0 else 300.0, max(40.0, speedMps * 6))
+        } else {
+            Triple(200.0, 60.0, 15.0)
+        }
+        val stage = when {
+            dist <= thresholds.third -> 2
+            dist <= thresholds.second -> 1
+            dist <= thresholds.first -> 0
+            else -> -1
+        }
+        if (stage < 0 || stage in done) return
+        if (m.type == ManeuverType.ARRIVE && stage == 0) { done += 0; return }
+        // Ne pas annoncer un palier plus lointain si on est déjà plus près
+        done.addAll(0..stage)
+        // Pas d'annonce « lointaine » pour une manœuvre très proche du départ de la précédente
+        if (stage == 0 && dist < thresholds.second * 1.2) return
+        val chained = then != null && (then.atMeters - m.atMeters) < (if (mode == TravelMode.CAR) 120 else 30)
+        val text = when (stage) {
+            2 -> phrases.now(m, if (chained) then else null)
+            1 -> phrases.inDistance(m, dist, withLanes = laneVoice)
+            else -> phrases.inDistance(m, dist)
+        }
+        emit(NavEvent.Speak(text, urgent = stage == 2))
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "regions": [
+    {
+      "id": "ile-de-france",
+      "name": "Île-de-France",
+      "url": "ile-de-france.zip",
+      "sizeMb": 900,
+      "bbox": [1.4462, 48.1201, 3.5592, 49.2415],
+      "date": "2026-12-12",
+      "description": "Paris et sa région"
+    }
+  ]
+}

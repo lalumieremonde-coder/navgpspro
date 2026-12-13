@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- route lumineuse -->
+    <path android:strokeColor="#2E9BFF" android:strokeAlpha="0.35" android:strokeWidth="9" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M30,84 C44,74 36,62 50,56 C62,51 64,46 60,40"/>
+    <path android:strokeColor="#38C8FF" android:strokeWidth="4" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M30,84 C44,74 36,62 50,56 C62,51 64,46 60,40"/>
+    <path android:strokeColor="#E0FBFF" android:strokeWidth="1.2" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M30,84 C44,74 36,62 50,56 C62,51 64,46 60,40"/>
+    <!-- épingle -->
+    <path android:fillColor="#000000" android:fillAlpha="0.3" android:pathData="M62,22 C52,22 45,29 45,38 C45,49 62,62 62,62 C62,62 79,49 79,38 C79,29 72,22 62,22z"/>
+    <path android:fillColor="#2E9BFF" android:pathData="M60,20 C50,20 43,27 43,36 C43,47 60,60 60,60 C60,60 77,47 77,36 C77,27 70,20 60,20z"/>
+    <path android:fillColor="#22D3EE" android:pathData="M60,20 C50,20 43,27 43,36 C43,47 60,60 60,60z"/>
+    <path android:fillColor="#081430" android:pathData="M60,29 a7,7 0 1,0 0.01,0z"/>
+    <!-- touche orangée -->
+    <path android:fillColor="#FF9F43" android:pathData="M28,82 a4,4 0 1,0 0.01,0z"/>
+</vector>

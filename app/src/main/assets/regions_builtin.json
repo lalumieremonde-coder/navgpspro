@@ -1,0 +1,730 @@
+{
+ "version": 2,
+ "regions": [
+  {
+   "id": "auvergne-rhone-alpes",
+   "name": "Auvergne-Rhône-Alpes",
+   "group": "France métropolitaine",
+   "description": "Lyon, Grenoble, Clermont-Ferrand",
+   "pbfMb": 661,
+   "sizeMb": 1590,
+   "sources": [
+    "europe/france/auvergne",
+    "europe/france/rhone-alpes"
+   ],
+   "ban": [
+    "01",
+    "03",
+    "07",
+    "15",
+    "26",
+    "38",
+    "42",
+    "43",
+    "63",
+    "69",
+    "73",
+    "74"
+   ]
+  },
+  {
+   "id": "bourgogne-franche-comte",
+   "name": "Bourgogne-Franche-Comté",
+   "group": "France métropolitaine",
+   "description": "Dijon, Besançon",
+   "pbfMb": 312,
+   "sizeMb": 750,
+   "sources": [
+    "europe/france/bourgogne",
+    "europe/france/franche-comte"
+   ],
+   "ban": [
+    "21",
+    "25",
+    "39",
+    "58",
+    "70",
+    "71",
+    "89",
+    "90"
+   ]
+  },
+  {
+   "id": "bretagne",
+   "name": "Bretagne",
+   "group": "France métropolitaine",
+   "description": "Rennes, Brest",
+   "pbfMb": 316,
+   "sizeMb": 760,
+   "sources": [
+    "europe/france/bretagne"
+   ],
+   "ban": [
+    "22",
+    "29",
+    "35",
+    "56"
+   ]
+  },
+  {
+   "id": "centre-val-de-loire",
+   "name": "Centre-Val de Loire",
+   "group": "France métropolitaine",
+   "description": "Orléans, Tours",
+   "pbfMb": 235,
+   "sizeMb": 560,
+   "sources": [
+    "europe/france/centre"
+   ],
+   "ban": [
+    "18",
+    "28",
+    "36",
+    "37",
+    "41",
+    "45"
+   ]
+  },
+  {
+   "id": "corse",
+   "name": "Corse",
+   "group": "France métropolitaine",
+   "description": "Ajaccio, Bastia",
+   "pbfMb": 33,
+   "sizeMb": 80,
+   "sources": [
+    "europe/france/corse"
+   ],
+   "ban": [
+    "2A",
+    "2B"
+   ]
+  },
+  {
+   "id": "grand-est",
+   "name": "Grand Est",
+   "group": "France métropolitaine",
+   "description": "Strasbourg, Reims, Metz, Nancy",
+   "pbfMb": 392,
+   "sizeMb": 940,
+   "sources": [
+    "europe/france/alsace",
+    "europe/france/champagne-ardenne",
+    "europe/france/lorraine"
+   ],
+   "ban": [
+    "08",
+    "10",
+    "51",
+    "52",
+    "54",
+    "55",
+    "57",
+    "67",
+    "68",
+    "88"
+   ]
+  },
+  {
+   "id": "hauts-de-france",
+   "name": "Hauts-de-France",
+   "group": "France métropolitaine",
+   "description": "Lille, Amiens",
+   "pbfMb": 360,
+   "sizeMb": 860,
+   "sources": [
+    "europe/france/nord-pas-de-calais",
+    "europe/france/picardie"
+   ],
+   "ban": [
+    "02",
+    "59",
+    "60",
+    "62",
+    "80"
+   ]
+  },
+  {
+   "id": "ile-de-france",
+   "name": "Île-de-France",
+   "group": "France métropolitaine",
+   "description": "Paris et sa région",
+   "pbfMb": 326,
+   "sizeMb": 780,
+   "sources": [
+    "europe/france/ile-de-france"
+   ],
+   "ban": [
+    "75",
+    "77",
+    "78",
+    "91",
+    "92",
+    "93",
+    "94",
+    "95"
+   ]
+  },
+  {
+   "id": "normandie",
+   "name": "Normandie",
+   "group": "France métropolitaine",
+   "description": "Rouen, Caen",
+   "pbfMb": 241,
+   "sizeMb": 580,
+   "sources": [
+    "europe/france/basse-normandie",
+    "europe/france/haute-normandie"
+   ],
+   "ban": [
+    "14",
+    "27",
+    "50",
+    "61",
+    "76"
+   ]
+  },
+  {
+   "id": "nouvelle-aquitaine",
+   "name": "Nouvelle-Aquitaine",
+   "group": "France métropolitaine",
+   "description": "Bordeaux, Limoges, Poitiers",
+   "pbfMb": 600,
+   "sizeMb": 1440,
+   "sources": [
+    "europe/france/aquitaine",
+    "europe/france/limousin",
+    "europe/france/poitou-charentes"
+   ],
+   "ban": [
+    "16",
+    "17",
+    "19",
+    "23",
+    "24",
+    "33",
+    "40",
+    "47",
+    "64",
+    "79",
+    "86",
+    "87"
+   ]
+  },
+  {
+   "id": "occitanie",
+   "name": "Occitanie",
+   "group": "France métropolitaine",
+   "description": "Toulouse, Montpellier",
+   "pbfMb": 608,
+   "sizeMb": 1460,
+   "sources": [
+    "europe/france/languedoc-roussillon",
+    "europe/france/midi-pyrenees"
+   ],
+   "ban": [
+    "09",
+    "11",
+    "12",
+    "30",
+    "31",
+    "32",
+    "34",
+    "46",
+    "48",
+    "65",
+    "66",
+    "81",
+    "82"
+   ]
+  },
+  {
+   "id": "pays-de-la-loire",
+   "name": "Pays de la Loire",
+   "group": "France métropolitaine",
+   "description": "Nantes, Angers, Le Mans",
+   "pbfMb": 358,
+   "sizeMb": 860,
+   "sources": [
+    "europe/france/pays-de-la-loire"
+   ],
+   "ban": [
+    "44",
+    "49",
+    "53",
+    "72",
+    "85"
+   ]
+  },
+  {
+   "id": "provence-alpes-cote-d-azur",
+   "name": "Provence-Alpes-Côte d'Azur",
+   "group": "France métropolitaine",
+   "description": "Marseille, Nice",
+   "pbfMb": 375,
+   "sizeMb": 900,
+   "sources": [
+    "europe/france/provence-alpes-cote-d-azur"
+   ],
+   "ban": [
+    "04",
+    "05",
+    "06",
+    "13",
+    "83",
+    "84"
+   ]
+  },
+  {
+   "id": "guadeloupe",
+   "name": "Guadeloupe",
+   "group": "Outre-mer",
+   "description": "",
+   "pbfMb": 24,
+   "sizeMb": 60,
+   "sources": [
+    "europe/france/guadeloupe"
+   ],
+   "ban": [
+    "971"
+   ]
+  },
+  {
+   "id": "martinique",
+   "name": "Martinique",
+   "group": "Outre-mer",
+   "description": "",
+   "pbfMb": 19,
+   "sizeMb": 50,
+   "sources": [
+    "europe/france/martinique"
+   ],
+   "ban": [
+    "972"
+   ]
+  },
+  {
+   "id": "guyane",
+   "name": "Guyane",
+   "group": "Outre-mer",
+   "description": "",
+   "pbfMb": 14,
+   "sizeMb": 30,
+   "sources": [
+    "europe/france/guyane"
+   ],
+   "ban": [
+    "973"
+   ]
+  },
+  {
+   "id": "reunion",
+   "name": "La Réunion",
+   "group": "Outre-mer",
+   "description": "",
+   "pbfMb": 33,
+   "sizeMb": 80,
+   "sources": [
+    "europe/france/reunion"
+   ],
+   "ban": [
+    "974"
+   ]
+  },
+  {
+   "id": "mayotte",
+   "name": "Mayotte",
+   "group": "Outre-mer",
+   "description": "",
+   "pbfMb": 11,
+   "sizeMb": 30,
+   "sources": [
+    "europe/france/mayotte"
+   ],
+   "ban": [
+    "976"
+   ]
+  },
+  {
+   "id": "belgique",
+   "name": "Belgique",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 600,
+   "sizeMb": 1440,
+   "sources": [
+    "europe/belgium"
+   ],
+   "ban": []
+  },
+  {
+   "id": "luxembourg",
+   "name": "Luxembourg",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 40,
+   "sizeMb": 100,
+   "sources": [
+    "europe/luxembourg"
+   ],
+   "ban": []
+  },
+  {
+   "id": "suisse",
+   "name": "Suisse",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 480,
+   "sizeMb": 1150,
+   "sources": [
+    "europe/switzerland"
+   ],
+   "ban": []
+  },
+  {
+   "id": "monaco",
+   "name": "Monaco",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 1,
+   "sizeMb": 5,
+   "sources": [
+    "europe/monaco"
+   ],
+   "ban": []
+  },
+  {
+   "id": "andorre",
+   "name": "Andorre",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 3,
+   "sizeMb": 10,
+   "sources": [
+    "europe/andorra"
+   ],
+   "ban": []
+  },
+  {
+   "id": "portugal",
+   "name": "Portugal",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 360,
+   "sizeMb": 860,
+   "sources": [
+    "europe/portugal"
+   ],
+   "ban": []
+  },
+  {
+   "id": "espagne",
+   "name": "Espagne",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 1300,
+   "sizeMb": 3120,
+   "sources": [
+    "europe/spain"
+   ],
+   "ban": []
+  },
+  {
+   "id": "italie",
+   "name": "Italie",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 1900,
+   "sizeMb": 4560,
+   "sources": [
+    "europe/italy"
+   ],
+   "ban": []
+  },
+  {
+   "id": "pays-bas",
+   "name": "Pays-Bas",
+   "group": "Pays voisins",
+   "description": "",
+   "pbfMb": 1300,
+   "sizeMb": 3120,
+   "sources": [
+    "europe/netherlands"
+   ],
+   "ban": []
+  },
+  {
+   "id": "alsace",
+   "name": "Alsace",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 126,
+   "sizeMb": 300,
+   "sources": [
+    "europe/france/alsace"
+   ],
+   "ban": [
+    "67",
+    "68"
+   ]
+  },
+  {
+   "id": "aquitaine",
+   "name": "Aquitaine",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 284,
+   "sizeMb": 680,
+   "sources": [
+    "europe/france/aquitaine"
+   ],
+   "ban": [
+    "24",
+    "33",
+    "40",
+    "47",
+    "64"
+   ]
+  },
+  {
+   "id": "auvergne",
+   "name": "Auvergne",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 150,
+   "sizeMb": 360,
+   "sources": [
+    "europe/france/auvergne"
+   ],
+   "ban": [
+    "03",
+    "15",
+    "43",
+    "63"
+   ]
+  },
+  {
+   "id": "basse-normandie",
+   "name": "Basse-Normandie",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 138,
+   "sizeMb": 330,
+   "sources": [
+    "europe/france/basse-normandie"
+   ],
+   "ban": [
+    "14",
+    "50",
+    "61"
+   ]
+  },
+  {
+   "id": "bourgogne",
+   "name": "Bourgogne",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 192,
+   "sizeMb": 460,
+   "sources": [
+    "europe/france/bourgogne"
+   ],
+   "ban": [
+    "21",
+    "58",
+    "71",
+    "89"
+   ]
+  },
+  {
+   "id": "champagne-ardenne",
+   "name": "Champagne-Ardenne",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 101,
+   "sizeMb": 240,
+   "sources": [
+    "europe/france/champagne-ardenne"
+   ],
+   "ban": [
+    "08",
+    "10",
+    "51",
+    "52"
+   ]
+  },
+  {
+   "id": "franche-comte",
+   "name": "Franche-Comté",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 120,
+   "sizeMb": 290,
+   "sources": [
+    "europe/france/franche-comte"
+   ],
+   "ban": [
+    "25",
+    "39",
+    "70",
+    "90"
+   ]
+  },
+  {
+   "id": "haute-normandie",
+   "name": "Haute-Normandie",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 103,
+   "sizeMb": 250,
+   "sources": [
+    "europe/france/haute-normandie"
+   ],
+   "ban": [
+    "27",
+    "76"
+   ]
+  },
+  {
+   "id": "languedoc-roussillon",
+   "name": "Languedoc-Roussillon",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 259,
+   "sizeMb": 620,
+   "sources": [
+    "europe/france/languedoc-roussillon"
+   ],
+   "ban": [
+    "11",
+    "30",
+    "34",
+    "48",
+    "66"
+   ]
+  },
+  {
+   "id": "limousin",
+   "name": "Limousin",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 95,
+   "sizeMb": 230,
+   "sources": [
+    "europe/france/limousin"
+   ],
+   "ban": [
+    "19",
+    "23",
+    "87"
+   ]
+  },
+  {
+   "id": "lorraine",
+   "name": "Lorraine",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 165,
+   "sizeMb": 400,
+   "sources": [
+    "europe/france/lorraine"
+   ],
+   "ban": [
+    "54",
+    "55",
+    "57",
+    "88"
+   ]
+  },
+  {
+   "id": "midi-pyrenees",
+   "name": "Midi-Pyrénées",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 349,
+   "sizeMb": 840,
+   "sources": [
+    "europe/france/midi-pyrenees"
+   ],
+   "ban": [
+    "09",
+    "12",
+    "31",
+    "32",
+    "46",
+    "65",
+    "81",
+    "82"
+   ]
+  },
+  {
+   "id": "nord-pas-de-calais",
+   "name": "Nord-Pas-de-Calais",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 232,
+   "sizeMb": 560,
+   "sources": [
+    "europe/france/nord-pas-de-calais"
+   ],
+   "ban": [
+    "59",
+    "62"
+   ]
+  },
+  {
+   "id": "picardie",
+   "name": "Picardie",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 128,
+   "sizeMb": 310,
+   "sources": [
+    "europe/france/picardie"
+   ],
+   "ban": [
+    "02",
+    "60",
+    "80"
+   ]
+  },
+  {
+   "id": "poitou-charentes",
+   "name": "Poitou-Charentes",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 221,
+   "sizeMb": 530,
+   "sources": [
+    "europe/france/poitou-charentes"
+   ],
+   "ban": [
+    "16",
+    "17",
+    "79",
+    "86"
+   ]
+  },
+  {
+   "id": "rhone-alpes",
+   "name": "Rhône-Alpes",
+   "group": "Anciennes régions (téléphones avec peu de mémoire)",
+   "description": "",
+   "pbfMb": 511,
+   "sizeMb": 1230,
+   "sources": [
+    "europe/france/rhone-alpes"
+   ],
+   "ban": [
+    "01",
+    "07",
+    "26",
+    "38",
+    "42",
+    "69",
+    "73",
+    "74"
+   ]
+  }
+ ]
+}

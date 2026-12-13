@@ -1,0 +1,76 @@
+package fr.navgps.app.routing
+
+import fr.navgps.app.core.LatLon
+
+enum class TravelMode(val profile: String, val label: String) {
+    CAR("car", "Voiture"),
+    FOOT("foot", "À pied"),
+}
+
+/** Type de manœuvre, indépendant de GraphHopper. */
+enum class ManeuverType {
+    DEPART, CONTINUE, SLIGHT_LEFT, LEFT, SHARP_LEFT, SLIGHT_RIGHT, RIGHT, SHARP_RIGHT,
+    KEEP_LEFT, KEEP_RIGHT, UTURN, ROUNDABOUT, LEAVE_ROUNDABOUT, ARRIVE, VIA,
+}
+
+data class Maneuver(
+    val type: ManeuverType,
+    /** nom de la voie à emprunter (peut être vide) */
+    val streetName: String,
+    /** texte d'affichage (GraphHopper, en français) */
+    val text: String,
+    /** distance depuis le départ de l'itinéraire jusqu'au point de manœuvre (m) */
+    val atMeters: Double,
+    val location: LatLon,
+    /** numéro de sortie pour les ronds-points */
+    val exitNumber: Int = 0,
+    /** voies à l'approche (schéma), si connues */
+    val lanes: List<Lane>? = null,
+    /** direction indiquée sur le panneau (« A61 · Toulouse »), si connue */
+    val destination: String? = null,
+)
+
+data class Route(
+    val mode: TravelMode,
+    val points: List<LatLon>,
+    val cumulative: DoubleArray,
+    val distanceMeters: Double,
+    val durationMillis: Long,
+    val maneuvers: List<Maneuver>,
+    val regionId: String,
+    /** Classe de route par tronçon (indices de points) : motorway, primary, residential… */
+    val roadClasses: List<Span> = emptyList(),
+    /** Vitesse maximale autorisée par tronçon (km/h, 0 = inconnue). */
+    val maxSpeeds: List<Span> = emptyList(),
+    /** Durée de chaque tronçon élémentaire (ms). */
+    val times: List<Span> = emptyList(),
+    /** Calculé avec l'option « grands axes ». */
+    val mainRoads: Boolean = false,
+    /** Nom de la variante quand plusieurs itinéraires sont proposés : « Le plus rapide », « Grands axes »… */
+    val label: String = "",
+) {
+    /** Valeur du tronçon contenant le point d'indice [idx]. */
+    fun spanAt(spans: List<Span>, idx: Int): Span? {
+        var lo = 0; var hi = spans.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val s = spans[mid]
+            when { idx < s.first -> hi = mid - 1; idx >= s.last && mid < spans.size - 1 -> lo = mid + 1; else -> return s }
+        }
+        return null
+    }
+
+    override fun equals(other: Any?) = this === other
+    override fun hashCode() = System.identityHashCode(this)
+}
+
+/** Tronçon d'itinéraire [first, last] (indices de points) portant une valeur. */
+data class Span(val first: Int, val last: Int, val value: String)
+
+sealed class RouteResult {
+    data class Success(val route: Route) : RouteResult()
+    data class Failure(val message: String) : RouteResult()
+}
+
+/** Itinéraire principal + variantes ; [error] si aucun. */
+data class RouteOptions(val routes: List<Route>, val error: String?)
