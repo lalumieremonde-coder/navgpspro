@@ -1,0 +1,4 @@
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class com.graphhopper.** { *; }
+-keep class org.maplibre.** { *; }
+-dontwarn **

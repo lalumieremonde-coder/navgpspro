@@ -1,0 +1,357 @@
+package fr.navgps.app.routing
+
+import fr.navgps.app.core.Geo
+import fr.navgps.app.core.LatLon
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.Closeable
+
+/**
+ * Moteur Valhalla d'un jeu de tuiles : requêtes et réponses JSON brutes.
+ * Sur le téléphone : bibliothèque valhalla-mobile ; en test : Valhalla en Python.
+ * Les erreurs sont levées en [ValhallaError] (message de Valhalla).
+ */
+interface ValhallaEngine : Closeable {
+    fun route(json: String): String
+    fun traceAttributes(json: String): String
+    fun matrix(json: String): String
+}
+
+class ValhallaError(val code: Int, message: String) : RuntimeException(message)
+
+/** Point de passage d'une requête Valhalla. */
+data class VLocation(
+    val p: LatLon,
+    /** break : étape (tronçon séparé) ; break_through : étape sans demi-tour ; through : simple passage. */
+    val type: String = "break",
+    /** Passage près d'une ville : sur une route principale à double sens, pas sur une autoroute ni une bretelle. */
+    val cityVia: Boolean = false,
+)
+
+/** Construction des requêtes et lecture des réponses Valhalla (indépendant d'Android). */
+object ValhallaJson {
+
+    fun costing(mode: TravelMode) = if (mode == TravelMode.CAR) "auto" else "pedestrian"
+
+    /**
+     * Options de coût. « Grands axes » : autoroutes et nationales très favorisées, petites routes,
+     * chemins et voies de service découragés.
+     */
+    fun costingOptions(mode: TravelMode, mainRoads: Boolean): JSONObject {
+        val o = JSONObject()
+        if (mode == TravelMode.CAR) {
+            val a = JSONObject()
+            if (mainRoads) {
+                a.put("use_highways", 1.0)
+                a.put("use_living_streets", 0.0)
+                a.put("use_tracks", 0.0)
+                a.put("service_penalty", 300)
+                a.put("exclude_unpaved", true)
+            }
+            o.put("auto", a)
+        } else {
+            o.put("pedestrian", JSONObject())
+        }
+        return o
+    }
+
+    fun routeRequest(locs: List<VLocation>, mode: TravelMode, mainRoads: Boolean, alternates: Int = 0): String {
+        val r = JSONObject()
+        val arr = JSONArray()
+        locs.forEachIndexed { i, l ->
+            val o = JSONObject().put("lat", l.p.lat).put("lon", l.p.lon)
+            val first = i == 0; val last = i == locs.size - 1
+            o.put("type", if (first || last) "break" else l.type)
+            if (l.cityVia) {
+                o.put("search_filter", JSONObject().put("max_road_class", "primary").put("min_road_class", "tertiary").put("exclude_ramp", true))
+            }
+            arr.put(o)
+        }
+        r.put("locations", arr)
+        r.put("costing", costing(mode))
+        r.put("costing_options", costingOptions(mode, mainRoads))
+        r.put("directions_options", JSONObject().put("language", "fr-FR").put("units", "kilometers"))
+        r.put("language", "fr-FR")
+        r.put("units", "kilometers")
+        if (alternates > 0 && locs.size == 2) r.put("alternates", alternates)
+        return r.toString()
+    }
+
+    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll")
+
+    fun traceRequest(shape: List<LatLon>, mode: TravelMode, mainRoads: Boolean): String {
+        val r = JSONObject()
+        r.put("encoded_polyline", Polyline6.encode(shape))
+        r.put("shape_match", "walk_or_snap")
+        r.put("costing", costing(mode))
+        r.put("costing_options", costingOptions(mode, mainRoads))
+        r.put("filters", JSONObject().put("attributes", JSONArray(EDGE_ATTRS)).put("action", "include"))
+        r.put("units", "kilometers")
+        return r.toString()
+    }
+
+    /** Calage d'un point : trace de deux points très proches, appariée à la route la plus proche. */
+    fun snapRequest(p: LatLon, mode: TravelMode, radius: Double): String {
+        val q = LatLon(p.lat + 0.00002, p.lon)
+        val r = JSONObject()
+        r.put("shape", JSONArray().put(JSONObject().put("lat", p.lat).put("lon", p.lon)).put(JSONObject().put("lat", q.lat).put("lon", q.lon)))
+        r.put("shape_match", "map_snap")
+        r.put("costing", costing(mode))
+        r.put("trace_options", JSONObject().put("search_radius", radius))
+        r.put("filters", JSONObject().put("attributes", JSONArray(listOf("matched.point", "matched.type", "matched.distance_from_trace_point"))).put("action", "include"))
+        return r.toString()
+    }
+
+    fun parseSnap(json: String): LatLon? {
+        val pts = JSONObject(json).optJSONArray("matched_points") ?: return null
+        if (pts.length() == 0) return null
+        val m = pts.getJSONObject(0)
+        if (m.optString("type") == "unmatched") return null
+        return LatLon(m.getDouble("lat"), m.getDouble("lon"))
+    }
+
+    fun matrixRequest(sources: List<LatLon>, targets: List<LatLon>, mode: TravelMode): String {
+        fun arr(l: List<LatLon>) = JSONArray().apply { l.forEach { put(JSONObject().put("lat", it.lat).put("lon", it.lon)) } }
+        return JSONObject().put("sources", arr(sources)).put("targets", arr(targets)).put("costing", costing(mode))
+            .put("verbose", true).put("units", "kilometers").toString()
+    }
+
+    /** Durées en secondes [source][cible] ; null si pas de chemin. */
+    fun parseMatrix(json: String, nSources: Int, nTargets: Int): Array<Array<Double?>> {
+        val out = Array(nSources) { arrayOfNulls<Double>(nTargets) }
+        val root = JSONObject(json)
+        val st = root.opt("sources_to_targets")
+        when (st) {
+            is JSONArray -> for (i in 0 until st.length()) {
+                val row = st.optJSONArray(i) ?: continue
+                for (j in 0 until row.length()) {
+                    val c = row.optJSONObject(j) ?: continue
+                    val si = c.optInt("from_index", i); val tj = c.optInt("to_index", j)
+                    if (c.isNull("time") || !c.has("time")) continue
+                    if (si in 0 until nSources && tj in 0 until nTargets) out[si][tj] = c.getDouble("time")
+                }
+            }
+            is JSONObject -> {
+                val d = st.optJSONArray("durations") ?: return out
+                for (i in 0 until minOf(d.length(), nSources)) {
+                    val row = d.optJSONArray(i) ?: continue
+                    for (j in 0 until minOf(row.length(), nTargets)) if (!row.isNull(j)) out[i][j] = row.getDouble(j)
+                }
+            }
+        }
+        return out
+    }
+
+    /** Un itinéraire de la réponse (trajet principal ou variante). */
+    class Trip(val points: List<LatLon>, val maneuvers: List<Maneuver>, val distanceMeters: Double, val durationMillis: Long)
+
+    /** Trajet principal puis variantes (« alternates »). */
+    fun parseRoute(json: String, announceVia: Boolean): List<Trip> {
+        val root = JSONObject(json)
+        val out = ArrayList<Trip>()
+        root.optJSONObject("trip")?.let { out += parseTrip(it, announceVia) }
+        root.optJSONArray("alternates")?.let { alts ->
+            for (i in 0 until alts.length()) alts.optJSONObject(i)?.optJSONObject("trip")?.let { out += parseTrip(it, announceVia) }
+        }
+        return out
+    }
+
+    fun parseTrip(trip: JSONObject, announceVia: Boolean): Trip {
+        val legs = trip.getJSONArray("legs")
+        val pts = ArrayList<LatLon>()
+        val raw = ArrayList<Pair<Int, JSONObject>>() // (indice global du point de départ, manœuvre)
+        for (k in 0 until legs.length()) {
+            val leg = legs.getJSONObject(k)
+            val shape = Polyline6.decode(leg.getString("shape"))
+            val shift = if (pts.isEmpty()) 0 else pts.size - 1
+            if (pts.isEmpty()) pts += shape else pts += shape.drop(1)
+            val ms = leg.getJSONArray("maneuvers")
+            for (i in 0 until ms.length()) {
+                val m = ms.getJSONObject(i)
+                val t = m.optInt("type")
+                val isDepart = t in 1..3; val isArrive = t in 4..6
+                if (k > 0 && isDepart) continue
+                if (k < legs.length() - 1 && isArrive) {
+                    if (announceVia) raw += (shift + m.optInt("begin_shape_index")) to JSONObject(m.toString()).put("type", -1)
+                    continue
+                }
+                raw += (shift + m.optInt("begin_shape_index")) to m
+            }
+        }
+        val cumul = Geo.cumulative(pts)
+        val maneuvers = ArrayList<Maneuver>()
+        var i = 0
+        while (i < raw.size) {
+            val (idx, m) = raw[i]
+            val t = m.optInt("type")
+            val at = cumul[idx.coerceIn(0, cumul.size - 1)]
+            val loc = pts[idx.coerceIn(0, pts.size - 1)]
+            var type = mapType(t)
+            var street = names(m)
+            var text = m.optString("instruction")
+            var exit = 0
+            if (t == 26) {
+                exit = m.optInt("roundabout_exit_count", 0)
+                // La sortie du rond-point (type 27) suit : on n'annonce qu'une manœuvre, avec le nom de la route de sortie
+                val next = raw.getOrNull(i + 1)?.second
+                if (next != null && next.optInt("type") == 27) {
+                    names(next).takeIf { it.isNotEmpty() }?.let { street = it }
+                    i++
+                }
+                type = ManeuverType.ROUNDABOUT
+            }
+            if (t == -1) { type = ManeuverType.VIA; text = "Vous atteignez votre étape" }
+            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = signText(m.optJSONObject("sign")))
+            i++
+        }
+        if (maneuvers.isEmpty() || maneuvers.last().type != ManeuverType.ARRIVE) {
+            if (pts.isNotEmpty()) maneuvers += Maneuver(ManeuverType.ARRIVE, "", "Vous êtes arrivé", cumul.lastOrNull() ?: 0.0, pts.last())
+        }
+        val summary = trip.optJSONObject("summary")
+        val dist = (summary?.optDouble("length", Double.NaN) ?: Double.NaN).let { if (it.isNaN()) cumul.lastOrNull() ?: 0.0 else it * 1000 }
+        val time = ((summary?.optDouble("time", 0.0) ?: 0.0) * 1000).toLong()
+        return Trip(pts, maneuvers, dist, time)
+    }
+
+    private fun names(m: JSONObject): String {
+        val a = m.optJSONArray("street_names") ?: return ""
+        return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.joinToString(" / ")
+    }
+
+    /** Panneau de sortie de Valhalla : « A61 · Toulouse » (numéro de route, puis direction). */
+    fun signText(sign: JSONObject?): String? {
+        if (sign == null) return null
+        fun texts(key: String): List<String> {
+            val a = sign.optJSONArray(key) ?: return emptyList()
+            return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("text")?.takeIf { s -> s.isNotBlank() } }
+        }
+        val parts = (texts("exit_branch_elements") + texts("exit_toward_elements") + texts("exit_name_elements")).distinct()
+        return parts.take(4).joinToString(" · ").ifBlank { null }
+    }
+
+    fun mapType(t: Int): ManeuverType = when (t) {
+        1, 2, 3 -> ManeuverType.DEPART
+        4, 5, 6 -> ManeuverType.ARRIVE
+        9 -> ManeuverType.SLIGHT_RIGHT
+        10 -> ManeuverType.RIGHT
+        11 -> ManeuverType.SHARP_RIGHT
+        12, 13 -> ManeuverType.UTURN
+        14 -> ManeuverType.SHARP_LEFT
+        15 -> ManeuverType.LEFT
+        16 -> ManeuverType.SLIGHT_LEFT
+        18, 20, 23 -> ManeuverType.KEEP_RIGHT
+        19, 21, 24 -> ManeuverType.KEEP_LEFT
+        26 -> ManeuverType.ROUNDABOUT
+        27 -> ManeuverType.LEAVE_ROUNDABOUT
+        else -> ManeuverType.CONTINUE // 7 devient, 8 continuer, 17 bretelle tout droit, 22 restez au milieu, 25/37/38 insertion, bacs…
+    }
+
+    /** Tronçons élémentaires appariés à un itinéraire (trace_attributes). */
+    class Edge(val id: Long, val roadClass: String, val maxSpeed: Int, val lengthM: Double, val speedKmh: Double, val toll: Boolean)
+
+    fun parseEdges(json: String): List<Edge> {
+        val a = JSONObject(json).optJSONArray("edges") ?: return emptyList()
+        return (0 until a.length()).map { i ->
+            val e = a.getJSONObject(i)
+            Edge(
+                id = e.optLong("id"),
+                roadClass = roadClass(e.optString("road_class"), e.optString("use")),
+                maxSpeed = e.opt("speed_limit").let { v -> if (v is Number) v.toInt() else 0 },
+                lengthM = e.optDouble("length", 0.0) * 1000,
+                speedKmh = e.optDouble("speed", 0.0),
+                toll = e.optBoolean("toll", false),
+            )
+        }
+    }
+
+    /** Classe de route au format de l'application (motorway, primary, residential, service, footway…). */
+    fun roadClass(rc: String, use: String): String = when (use) {
+        "footway", "sidewalk", "pedestrian_crossing" -> "footway"
+        "steps" -> "steps"
+        "path", "mountain_bike", "bridleway" -> "path"
+        "cycleway" -> "cycleway"
+        "pedestrian" -> "pedestrian"
+        "track" -> "track"
+        "living_street" -> "living_street"
+        "service_road", "driveway", "alley", "parking_aisle", "drive_through", "emergency_access" -> "service"
+        else -> when (rc) {
+            "service_other", "" -> "service"
+            else -> rc
+        }
+    }
+
+    /**
+     * Répartit les tronçons sur les points de l'itinéraire (à la distance parcourue) :
+     * classes de routes, vitesses limites, durées par tronçon (ms, ramenées à la durée totale).
+     */
+    fun spans(points: List<LatLon>, cumul: DoubleArray, edges: List<Edge>, totalMillis: Long): Triple<List<Span>, List<Span>, List<Span>> {
+        if (edges.isEmpty() || points.size < 2) return Triple(emptyList(), emptyList(), emptyList())
+        val total = cumul.last()
+        val sum = edges.sumOf { it.lengthM }.coerceAtLeast(1e-6)
+        val scale = total / sum
+        val rawTimes = edges.map { e -> if (e.speedKmh > 0) e.lengthM / (e.speedKmh / 3.6) * 1000 else 0.0 }
+        val tSum = rawTimes.sum()
+        val tScale = if (tSum > 0) totalMillis / tSum else 0.0
+        fun idxAt(d: Double): Int {
+            var lo = 0; var hi = cumul.size - 1
+            while (lo < hi) { val mid = (lo + hi + 1) ushr 1; if (cumul[mid] <= d + 1e-6) lo = mid else hi = mid - 1 }
+            return lo
+        }
+        val rc = ArrayList<Span>(); val ms = ArrayList<Span>(); val tm = ArrayList<Span>()
+        fun put(list: ArrayList<Span>, a: Int, b: Int, v: String) {
+            val prev = list.lastOrNull()
+            if (prev != null && prev.value == v && prev.last == a) list[list.size - 1] = prev.copy(last = b) else list += Span(a, b, v)
+        }
+        val last = points.size - 1
+        var d = 0.0
+        var a = 0
+        var pending = 0L
+        for ((k, e) in edges.withIndex()) {
+            d += e.lengthM * scale
+            val b = (if (k == edges.size - 1) last else idxAt(d)).coerceIn(a, last)
+            val t = (rawTimes[k] * tScale).toLong() + pending
+            // Arête plus courte que l'écart entre deux points : sa durée passe au tronçon suivant
+            if (b == a) { pending = t; continue }
+            pending = 0L
+            put(rc, a, b, e.roadClass)
+            put(ms, a, b, if (e.maxSpeed > 0) e.maxSpeed.toString() else "")
+            tm += Span(a, b, t.toString()) // durées : jamais fusionnées, elles s'additionnent
+            a = b
+        }
+        if (pending > 0 && tm.isNotEmpty()) tm[tm.size - 1] = tm.last().let { it.copy(value = ((it.value.toLongOrNull() ?: 0L) + pending).toString()) }
+        return Triple(rc, ms, tm)
+    }
+}
+
+/** Polyligne encodée à 6 décimales (format de Valhalla). */
+object Polyline6 {
+    fun decode(s: String): List<LatLon> {
+        val out = ArrayList<LatLon>(s.length / 4)
+        var i = 0; var lat = 0L; var lon = 0L
+        while (i < s.length) {
+            var shift = 0; var result = 0L; var b: Int
+            do { b = s[i++].code - 63; result = result or ((b and 0x1f).toLong() shl shift); shift += 5 } while (b >= 0x20)
+            lat += if (result and 1L != 0L) (result shr 1).inv() else (result shr 1)
+            shift = 0; result = 0L
+            do { b = s[i++].code - 63; result = result or ((b and 0x1f).toLong() shl shift); shift += 5 } while (b >= 0x20)
+            lon += if (result and 1L != 0L) (result shr 1).inv() else (result shr 1)
+            out += LatLon(lat / 1e6, lon / 1e6)
+        }
+        return out
+    }
+
+    fun encode(points: List<LatLon>): String {
+        val sb = StringBuilder()
+        var pLat = 0L; var pLon = 0L
+        fun enc(v: Long) {
+            var x = if (v < 0) (v shl 1).inv() else (v shl 1)
+            while (x >= 0x20) { sb.append(((0x20 or (x and 0x1f).toInt()) + 63).toChar()); x = x shr 5 }
+            sb.append((x.toInt() + 63).toChar())
+        }
+        for (p in points) {
+            val la = Math.round(p.lat * 1e6); val lo = Math.round(p.lon * 1e6)
+            enc(la - pLat); enc(lo - pLon); pLat = la; pLon = lo
+        }
+        return sb.toString()
+    }
+}

@@ -1,0 +1,11 @@
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.DS_Store
+/captures
+tools/work/
+tools/graph-builder/build/
+tools/graph-builder/.gradle/
+.kotlin/

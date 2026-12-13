@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night">#FF060D1F</color>
+    <color name="navy">#FF0B1631</color>
+    <color name="electric">#FF2E9BFF</color>
+    <color name="cyan">#FF22D3EE</color>
+    <color name="orange">#FFFF9F43</color>
+    <color name="ic_launcher_background">#FF081430</color>
+</resources>

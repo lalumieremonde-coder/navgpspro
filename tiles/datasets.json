@@ -1,0 +1,11 @@
+{
+  "france": {
+    "name": "France, outre-mer et pays voisins proches",
+    "sources": ["europe/france", "europe/france/guadeloupe", "europe/france/martinique", "europe/france/guyane",
+                "europe/france/reunion", "europe/france/mayotte", "europe/belgium", "europe/luxembourg",
+                "europe/switzerland", "europe/monaco", "europe/andorra"]
+  },
+  "iberie": { "name": "Espagne et Portugal", "sources": ["europe/spain", "europe/portugal"] },
+  "italie": { "name": "Italie", "sources": ["europe/italy"] },
+  "pays-bas": { "name": "Pays-Bas", "sources": ["europe/netherlands"] }
+}

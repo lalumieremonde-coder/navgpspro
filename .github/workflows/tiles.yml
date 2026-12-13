@@ -1,0 +1,145 @@
+# Construction hebdomadaire du réseau routier Valhalla de NavGPS Pro, publié dans les Releases du dépôt.
+# L'application télécharge https://github.com/<dépôt>/releases/latest/download/manifest.json puis les paquets de ses régions.
+name: Tuiles Valhalla
+
+on:
+  schedule:
+    - cron: "0 1 * * 1" # chaque lundi, 1 h UTC (les extraits Geofabrik du dimanche sont prêts)
+  workflow_dispatch:
+    inputs:
+      datasets:
+        description: "Jeux à construire (JSON), par défaut tous"
+        required: false
+        default: '["france","iberie","italie","pays-bas"]'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tiles
+  cancel-in-progress: false
+
+env:
+  PYVALHALLA: "3.9.3"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+    steps:
+      - id: t
+        run: echo "tag=tiles-$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+      - name: Publication en préparation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.t.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "Réseau routier ${{ steps.t.outputs.tag }}" --notes "Construction en cours…"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: ${{ fromJSON(github.event.inputs.datasets || '["france","iberie","italie","pays-bas"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Place disque
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune --all --force || true
+          df -h / /mnt
+          # Le plus grand des deux disques sert au travail
+          if [ "$(df --output=avail /mnt | tail -1)" -gt "$(df --output=avail / | tail -1)" ]; then W=/mnt/work; else W=$HOME/work; fi
+          sudo mkdir -p "$W" && sudo chown "$USER" "$W" && echo "WORK=$W" >> "$GITHUB_ENV"
+      - name: Outils
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+          python3 -m pip install --user -q "pyvalhalla==$PYVALHALLA" shapely
+      - name: Construction (${{ matrix.dataset }})
+        run: tiles/build_dataset.sh "${{ matrix.dataset }}" "$WORK/w" "$WORK/out"
+      - name: Envoi des paquets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$WORK/out"
+          for f in *.tar.gz; do gh release upload "${{ needs.prepare.outputs.tag }}" "$f" --repo "$GITHUB_REPOSITORY" --clobber; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.dataset }}
+          path: |
+            ${{ env.WORK }}/out/manifest-*.json
+            ${{ env.WORK }}/out/ways-*.tsv
+          retention-days: 3
+
+  publish:
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Manifeste et publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          ls -R parts | head -50
+          if ! ls parts/*/manifest-*.json >/dev/null 2>&1; then
+            echo "Aucun jeu construit : publication annulée"; gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; exit 1
+          fi
+          # Jeux non reconstruits cette fois (échec) : on reprend leur dernière version publiée (paquets recopiés)
+          PREV=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$PREV" ]; then
+            gh release download "$PREV" --repo "$GITHUB_REPOSITORY" -p manifest.json -D prev || true
+            if [ -f prev/manifest.json ]; then
+              python3 - "$PREV" <<'PY'
+          import glob, json, os, sys
+          prev = json.load(open("prev/manifest.json"))
+          built = set()
+          for f in glob.glob("parts/*/manifest-*.json"):
+              built |= set(json.load(open(f))["datasets"])
+          missing = [d for d in prev["datasets"] if d not in built]
+          os.makedirs("parts/prev", exist_ok=True)
+          for d in missing:
+              m = {"datasets": {d: prev["datasets"][d]}, "packs": {k: v for k, v in prev["packs"].items() if v["dataset"] == d}}
+              json.dump(m, open(f"parts/prev/manifest-{d}.json", "w"))
+              open("parts/prev/copy.txt", "a").write("\n".join(v["file"] for v in m["packs"].values()) + "\n")
+          # Passages de frontière déjà connus avec ces jeux
+          json.dump([c for c in prev.get("crossings", []) if c["a"] in missing or c["b"] in missing], open("parts/prev/crossings.json", "w"))
+          print("jeux repris :", missing)
+          PY
+              if [ -s parts/prev/copy.txt ]; then
+                mkdir -p copy && while read -r f; do [ -n "$f" ] && gh release download "$PREV" --repo "$GITHUB_REPOSITORY" -p "$f" -D copy; done < parts/prev/copy.txt
+                for f in copy/*; do gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber; done
+              fi
+            fi
+          fi
+          python3 tiles/merge_manifest.py parts "$TAG" "$(python3 -c 'print("'"$PYVALHALLA"'")')" manifest.json
+          if [ -f parts/prev/crossings.json ]; then
+            python3 - <<'PY'
+          import json
+          m = json.load(open("manifest.json")); extra = json.load(open("parts/prev/crossings.json"))
+          m["crossings"] += extra; json.dump(m, open("manifest.json", "w"), ensure_ascii=False, indent=1)
+          PY
+          fi
+          gh release upload "$TAG" manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+          python3 - <<'PY' > notes.md
+          import json
+          m = json.load(open("manifest.json"))
+          print("Réseau routier Valhalla pour NavGPS Pro (construit automatiquement).\n")
+          for k, d in m["datasets"].items(): print(f"- {d.get('name', k)} : données OpenStreetMap du {d['osmDate']}")
+          print(f"\n{len(m['packs'])} régions, {len(m['crossings'])} passages de frontière.")
+          PY
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --notes-file notes.md
+      - name: Ménage (3 dernières publications gardées)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt -q '.[] | select(.tagName | startswith("tiles-")) | .tagName' \
+            | tail -n +4 | while read -r t; do gh release delete "$t" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; done

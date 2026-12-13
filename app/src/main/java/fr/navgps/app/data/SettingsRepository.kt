@@ -1,0 +1,133 @@
+package fr.navgps.app.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import fr.navgps.app.BuildConfig
+import fr.navgps.app.map.CarIcon
+import fr.navgps.app.routing.TravelMode
+import fr.navgps.app.voice.VoiceCatalog
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "settings")
+
+data class AppSettings(
+    val carIcon: CarIcon = CarIcon.CYAN_SEDAN,
+    val voiceId: String = VoiceCatalog.ANDROID_TTS,
+    val voiceEnabled: Boolean = true,
+    val speechRate: Float = 1.0f,
+    val defaultMode: TravelMode = TravelMode.CAR,
+    val map3d: Boolean = true,
+    val buildings3d: Boolean = true,
+    val mapDark: Boolean = false,
+    val catalogUrl: String = BuildConfig.DEFAULT_CATALOG_URL,
+    val onboardingDone: Boolean = false,
+    // --- Navigation ---
+    /** Itinéraires par les grands axes (évite de couper par les petites routes). */
+    val mainRoads: Boolean = false,
+    /** Alerte de vitesse : tolérance en km/h ; -1 = désactivée. */
+    val speedTolerance: Int = 5,
+    val cameraAlerts: Boolean = true,
+    /** Zones de danger au lieu de l'emplacement exact des radars (obligatoire en France). */
+    val dangerZones: Boolean = true,
+    val laneVoice: Boolean = true,
+    val longStretchVoice: Boolean = true,
+    /** Zoom automatique selon la vitesse. */
+    val autoZoom: Boolean = true,
+    /** Nord en haut pendant la navigation (sinon : sens de la marche). */
+    val northUp: Boolean = false,
+    // --- Carte ---
+    /** Carte sombre automatique entre le coucher et le lever du soleil. */
+    val autoDark: Boolean = false,
+    // --- Simulation ---
+    val simFactor: Float = 1f,
+    // --- Ma voiture (consommation et coût des trajets) ---
+    val vehicle: fr.navgps.app.routing.Vehicle? = null,
+    /** Tarif moyen des péages (€/km, voiture) pour estimer leur prix. */
+    val tollRatePerKm: Float = 0.11f,
+)
+
+class SettingsRepository(private val context: Context) {
+    private object K {
+        val car = stringPreferencesKey("car_icon")
+        val voice = stringPreferencesKey("voice_id")
+        val voiceOn = booleanPreferencesKey("voice_enabled")
+        val rate = floatPreferencesKey("speech_rate")
+        val mode = stringPreferencesKey("default_mode")
+        val map3d = booleanPreferencesKey("map_3d")
+        val buildings = booleanPreferencesKey("buildings_3d")
+        val mapDark = booleanPreferencesKey("map_dark")
+        val catalog = stringPreferencesKey("catalog_url")
+        val onboarding = booleanPreferencesKey("onboarding_done")
+        val mainRoads = booleanPreferencesKey("main_roads")
+        val speedTol = androidx.datastore.preferences.core.intPreferencesKey("speed_tolerance")
+        val cameras = booleanPreferencesKey("camera_alerts")
+        val zones = booleanPreferencesKey("danger_zones")
+        val laneVoice = booleanPreferencesKey("lane_voice")
+        val longVoice = booleanPreferencesKey("long_stretch_voice")
+        val autoZoom = booleanPreferencesKey("auto_zoom")
+        val northUp = booleanPreferencesKey("north_up")
+        val autoDark = booleanPreferencesKey("auto_dark")
+        val simFactor = floatPreferencesKey("sim_factor")
+        val vehicle = stringPreferencesKey("vehicle")
+        val tollRate = floatPreferencesKey("toll_rate")
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
+
+    private fun Preferences.toSettings() = AppSettings(
+        carIcon = this[K.car]?.let { runCatching { CarIcon.valueOf(it) }.getOrNull() } ?: CarIcon.CYAN_SEDAN,
+        voiceId = this[K.voice] ?: VoiceCatalog.ANDROID_TTS,
+        voiceEnabled = this[K.voiceOn] ?: true,
+        speechRate = this[K.rate] ?: 1.0f,
+        defaultMode = this[K.mode]?.let { runCatching { TravelMode.valueOf(it) }.getOrNull() } ?: TravelMode.CAR,
+        map3d = this[K.map3d] ?: true,
+        buildings3d = this[K.buildings] ?: true,
+        mapDark = this[K.mapDark] ?: false,
+        // Une adresse invalide enregistrée par une ancienne version (ex. « Occitanie ») est ignorée.
+        catalogUrl = (this[K.catalog] ?: BuildConfig.DEFAULT_CATALOG_URL).takeIf { CatalogUrl.isValidOrEmpty(it) } ?: "",
+        onboardingDone = this[K.onboarding] ?: false,
+        mainRoads = this[K.mainRoads] ?: false,
+        speedTolerance = this[K.speedTol] ?: 5,
+        cameraAlerts = this[K.cameras] ?: true,
+        dangerZones = this[K.zones] ?: true,
+        laneVoice = this[K.laneVoice] ?: true,
+        longStretchVoice = this[K.longVoice] ?: true,
+        autoZoom = this[K.autoZoom] ?: true,
+        northUp = this[K.northUp] ?: false,
+        autoDark = this[K.autoDark] ?: false,
+        simFactor = this[K.simFactor] ?: 1f,
+        vehicle = fr.navgps.app.routing.Vehicle.decode(this[K.vehicle]),
+        tollRatePerKm = this[K.tollRate] ?: 0.11f,
+    )
+
+    suspend fun setCarIcon(v: CarIcon) = context.dataStore.edit { it[K.car] = v.name }
+    suspend fun setVoice(id: String) = context.dataStore.edit { it[K.voice] = id }
+    suspend fun setVoiceEnabled(v: Boolean) = context.dataStore.edit { it[K.voiceOn] = v }
+    suspend fun setSpeechRate(v: Float) = context.dataStore.edit { it[K.rate] = v }
+    suspend fun setDefaultMode(v: TravelMode) = context.dataStore.edit { it[K.mode] = v.name }
+    suspend fun setMap3d(v: Boolean) = context.dataStore.edit { it[K.map3d] = v }
+    suspend fun setMapDark(v: Boolean) = context.dataStore.edit { it[K.mapDark] = v }
+    suspend fun setBuildings3d(v: Boolean) = context.dataStore.edit { it[K.buildings] = v }
+    suspend fun setCatalogUrl(v: String) = context.dataStore.edit { it[K.catalog] = v.trim() }
+    suspend fun setMainRoads(v: Boolean) = context.dataStore.edit { it[K.mainRoads] = v }
+    suspend fun setSpeedTolerance(v: Int) = context.dataStore.edit { it[K.speedTol] = v }
+    suspend fun setDangerZones(v: Boolean) = context.dataStore.edit { it[K.zones] = v }
+    suspend fun setCameraAlerts(v: Boolean) = context.dataStore.edit { it[K.cameras] = v }
+    suspend fun setLaneVoice(v: Boolean) = context.dataStore.edit { it[K.laneVoice] = v }
+    suspend fun setLongStretchVoice(v: Boolean) = context.dataStore.edit { it[K.longVoice] = v }
+    suspend fun setAutoZoom(v: Boolean) = context.dataStore.edit { it[K.autoZoom] = v }
+    suspend fun setNorthUp(v: Boolean) = context.dataStore.edit { it[K.northUp] = v }
+    suspend fun setAutoDark(v: Boolean) = context.dataStore.edit { it[K.autoDark] = v }
+    suspend fun setSimFactor(v: Float) = context.dataStore.edit { it[K.simFactor] = v }
+    suspend fun setVehicle(v: fr.navgps.app.routing.Vehicle?) = context.dataStore.edit {
+        if (v == null) it.remove(K.vehicle) else it[K.vehicle] = v.encode()
+    }
+    suspend fun setTollRate(v: Float) = context.dataStore.edit { it[K.tollRate] = v.coerceIn(0f, 1f) }
+    suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
+}
