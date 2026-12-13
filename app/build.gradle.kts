@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "fr.navgps.app"
     compileSdk = 36
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "fr.navgps.pro"
@@ -17,7 +18,7 @@ android {
         versionName = "1.0.0"
         // URL du catalogue de régions (modifiable aussi dans les Réglages de l'application).
         buildConfigField("String", "DEFAULT_CATALOG_URL", "\"\"")
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
