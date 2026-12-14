@@ -28,10 +28,27 @@ data class VLocation(
     val cityVia: Boolean = false,
 )
 
+enum class BikeType(val valhalla: String, val label: String) {
+    HYBRID("Hybrid", "VTC (polyvalent)"),
+    CITY("City", "Vélo de ville"),
+    ROAD("Road", "Vélo de route"),
+    MOUNTAIN("Mountain", "VTT"),
+}
+
+/** Vélo : vitesse moyenne sur le plat (km/h), type, et éviter les fortes montées. */
+data class BikeOptions(val speedKmh: Int = 16, val type: BikeType = BikeType.HYBRID, val avoidHills: Boolean = false)
+
 /** Construction des requêtes et lecture des réponses Valhalla (indépendant d'Android). */
 object ValhallaJson {
 
-    fun costing(mode: TravelMode) = if (mode == TravelMode.CAR) "auto" else "pedestrian"
+    fun costing(mode: TravelMode) = when (mode) {
+        TravelMode.CAR -> "auto"
+        TravelMode.FOOT -> "pedestrian"
+        TravelMode.BIKE -> "bicycle"
+    }
+
+    /** Réglages du vélo (Réglages > Vélo), appliqués à tous les calculs à vélo. */
+    @Volatile var bike: BikeOptions = BikeOptions()
 
     /**
      * Options de coût. « Grands axes » : autoroutes et nationales très favorisées, petites routes,
@@ -49,6 +66,15 @@ object ValhallaJson {
                 a.put("exclude_unpaved", true)
             }
             o.put("auto", a)
+        } else if (mode == TravelMode.BIKE) {
+            // Vitesse moyenne sur le plat ; Valhalla la réduit selon la pente (altitude des tuiles), le revêtement
+            // et le type de voie, et n'emprunte que les voies permises aux vélos.
+            o.put("bicycle", JSONObject()
+                .put("bicycle_type", bike.type.valhalla)
+                .put("cycling_speed", bike.speedKmh.toDouble())
+                .put("use_hills", if (bike.avoidHills) 0.1 else 0.5)
+                .put("use_roads", 0.25)
+                .put("avoid_bad_surfaces", if (bike.type == BikeType.MOUNTAIN) 0.0 else 0.25))
         } else {
             o.put("pedestrian", JSONObject())
         }

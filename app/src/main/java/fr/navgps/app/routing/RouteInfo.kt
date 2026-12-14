@@ -91,7 +91,9 @@ object RouteInfoCalc {
     private val SECONDARY = Cat("Routes secondaires", 0xFFF2C94C)
     private val COUNTRY = Cat("Routes de campagne", 0xFF9DB0D6)
     private val LOCAL = Cat("Rues et voies locales", 0xFF6B7A99)
-    private val ORDER = listOf(MOTORWAY, TRUNK, PRIMARY, SECONDARY, COUNTRY, LOCAL)
+    private val CYCLE = Cat("Pistes cyclables", 0xFF10B981)
+    private val PATH = Cat("Chemins", 0xFF8D6E63)
+    private val ORDER = listOf(MOTORWAY, TRUNK, PRIMARY, SECONDARY, COUNTRY, LOCAL, CYCLE, PATH)
 
     private fun cat(roadClass: String?): Cat = when (roadClass) {
         "motorway" -> MOTORWAY
@@ -99,6 +101,8 @@ object RouteInfoCalc {
         "primary" -> PRIMARY
         "secondary" -> SECONDARY
         "tertiary", "unclassified" -> COUNTRY
+        "cycleway" -> CYCLE
+        "path", "track", "footway", "pedestrian", "steps" -> PATH
         else -> LOCAL
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
@@ -145,12 +146,38 @@ fun SettingsScreen(onBack: () -> Unit) {
                                     .clickable { scope.launch { app.settings.setDefaultMode(m) } }.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(if (m == TravelMode.CAR) Icons.Filled.DirectionsCar else Icons.AutoMirrored.Filled.DirectionsWalk, null,
+                                Icon(when (m) { TravelMode.CAR -> Icons.Filled.DirectionsCar; TravelMode.FOOT -> Icons.AutoMirrored.Filled.DirectionsWalk; TravelMode.BIKE -> Icons.AutoMirrored.Filled.DirectionsBike }, null,
                                     tint = if (sel) NavColors.Cyan else NavColors.TextDim)
                                 Spacer(Modifier.width(8.dp))
                                 Text(m.label)
                             }
                         }
+                    }
+                }
+            }
+            // --- Vélo ---
+            item {
+                Section("Vélo") {
+                    val b = s.bike
+                    Text("Vitesse moyenne sur le plat : ${b.speedKmh} km/h", style = MaterialTheme.typography.titleMedium)
+                    Slider(
+                        value = b.speedKmh.toFloat(), onValueChange = { v -> scope.launch { app.settings.setBike(b.copy(speedKmh = Math.round(v))) } },
+                        valueRange = 8f..35f, steps = 26,
+                        colors = SliderDefaults.colors(thumbColor = NavColors.Amber, activeTrackColor = NavColors.Amber),
+                    )
+                    Text("La durée tient compte du relief : bien plus lent en montée, un peu plus rapide en descente, et du revêtement.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Type de vélo", style = MaterialTheme.typography.titleMedium)
+                    fr.navgps.app.routing.BikeType.entries.forEach { t ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { scope.launch { app.settings.setBike(b.copy(type = t)) } }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = b.type == t, onClick = { scope.launch { app.settings.setBike(b.copy(type = t)) } })
+                            Text(t.label)
+                        }
+                    }
+                    ToggleRow("Éviter les fortes montées", b.avoidHills, "Préfère un détour plus plat quand il existe.") { v ->
+                        scope.launch { app.settings.setBike(b.copy(avoidHills = v)) }
                     }
                 }
             }

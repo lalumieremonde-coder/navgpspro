@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.TheaterComedy
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -588,17 +589,17 @@ private fun ModeTile(
     Column(
         modifier.clip(RoundedCornerShape(18.dp))
             .background(if (selected) NavColors.Electric.copy(alpha = 0.18f) else NavColors.Surface.copy(alpha = 0.6f))
-            .border(1.5.dp, border, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(12.dp),
+            .border(1.5.dp, border, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (mode == TravelMode.CAR) Icons.Filled.DirectionsCar else Icons.AutoMirrored.Filled.DirectionsWalk, null,
+            Icon(when (mode) { TravelMode.CAR -> Icons.Filled.DirectionsCar; TravelMode.FOOT -> Icons.AutoMirrored.Filled.DirectionsWalk; TravelMode.BIKE -> Icons.AutoMirrored.Filled.DirectionsBike }, null,
                 tint = if (selected) NavColors.Cyan else NavColors.TextDim)
             Spacer(Modifier.width(6.dp))
             Text(mode.label, style = MaterialTheme.typography.labelLarge, color = NavColors.TextDim)
             if (loading) { Spacer(Modifier.weight(1f)); CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = NavColors.Cyan) }
         }
-        Text(primary, style = MaterialTheme.typography.headlineSmall, color = NavColors.Text)
+        Text(primary, style = MaterialTheme.typography.titleLarge, color = NavColors.Text, maxLines = 1)
         Text(secondary, style = MaterialTheme.typography.bodyMedium, color = NavColors.TextDim)
     }
 }

@@ -329,6 +329,8 @@ class NavigationEngine(
         val thresholds = if (mode == TravelMode.CAR) {
             val fast = speedMps > 22 // > ~80 km/h
             Triple(if (fast) 2000.0 else 1000.0, if (fast) 800.0 else 300.0, max(40.0, speedMps * 6))
+        } else if (mode == TravelMode.BIKE) {
+            Triple(300.0, 100.0, max(20.0, speedMps * 4))
         } else {
             Triple(200.0, 60.0, 15.0)
         }

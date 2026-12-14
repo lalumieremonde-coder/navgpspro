@@ -149,7 +149,7 @@ fun MapScreen(
                 c.darkMap = darkMap
                 c.applyStyle(MapStyleFactory.build(context, regions, settings.buildings3d, darkMap)) {
                     c.setCarIcon(settings.carIcon)
-                    c.setPedestrian(state.mode == TravelMode.FOOT)
+                    c.setPedestrian(state.mode != TravelMode.CAR)
                     state.location?.let { c.updatePosition(it, state.bearing) } ?: regions.firstOrNull()?.info?.bbox?.takeIf { it.size == 4 }?.let { b ->
                         c.flyTo(fr.navgps.app.core.LatLon((b[1] + b[3]) / 2, (b[0] + b[2]) / 2), 10.0)
                     }
@@ -157,7 +157,7 @@ fun MapScreen(
             }
             LaunchedEffect(c, settings.carIcon) { c.setCarIcon(settings.carIcon) }
             LaunchedEffect(c, settings.map3d) { c.pitch3d = settings.map3d }
-            LaunchedEffect(c, state.mode) { c.setPedestrian(state.mode == TravelMode.FOOT) }
+            LaunchedEffect(c, state.mode) { c.setPedestrian(state.mode != TravelMode.CAR) }
             LaunchedEffect(c, settings.autoZoom, settings.northUp) { c.autoZoom = settings.autoZoom; c.northUp = settings.northUp }
             // Aperçu d'un trajet au départ choisi : la voiture est posée sur ce départ, tournée vers la route
             val previewStart = state.route?.takeIf { state.screen == Screen.ROUTE_PREVIEW && state.origin != null && it.points.size >= 2 }
@@ -187,17 +187,26 @@ fun MapScreen(
             LaunchedEffect(c, routeLine) { c.showRoute(routeLine) }
             // Aperçu : autres itinéraires voiture proposés (ou l'itinéraire de l'autre mode) ;
             // erreur de route : les deux solutions proposées
-            val alts: List<List<LatLon>> = when {
-                state.screen == Screen.NAVIGATION && state.offRoute != null -> listOf(state.offRoute!!.back.points, state.offRoute!!.fresh.points)
+            val options = if (state.screen == Screen.ROUTE_PREVIEW && state.carOptions.size > 1 && state.route?.let { r -> state.carOptions.any { it === r } } == true)
+                state.carOptions else emptyList()
+            val alts: List<fr.navgps.app.map.MapController.AltLine> = when {
+                state.screen == Screen.NAVIGATION && state.offRoute != null -> listOf(state.offRoute!!.back.points, state.offRoute!!.fresh.points).map { fr.navgps.app.map.MapController.AltLine(it) }
                 state.screen != Screen.ROUTE_PREVIEW -> emptyList()
-                state.mode == TravelMode.CAR && state.carOptions.size > 1 -> state.carOptions.filter { it !== state.route }.map { it.points }
-                else -> listOfNotNull(state.routes.entries.firstOrNull { it.key != state.mode }?.value?.points)
+                options.isNotEmpty() -> options.mapIndexedNotNull { i, r -> if (r === state.route) null else fr.navgps.app.map.MapController.AltLine(r.points, i) }
+                else -> listOfNotNull(state.routes.entries.firstOrNull { it.key != state.mode }?.value?.points).map { fr.navgps.app.map.MapController.AltLine(it) }
             }
-            LaunchedEffect(c, alts) { c.showAlternatives(alts) }
-            LaunchedEffect(c, state.screen, state.route, previewCollapsed) {
+            // Comme sur Maps : une étiquette de durée sur chaque itinéraire, là où il se sépare des autres
+            LaunchedEffect(c, alts, options, state.route) {
+                val labels = if (options.isEmpty()) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    routeLabels(options, state.route)
+                }
+                c.showAlternatives(alts, labels)
+            }
+            c.onAlternativeTap = if (options.isNotEmpty()) { i -> vm.selectOption(i) } else null
+            LaunchedEffect(c, state.screen, state.route, previewCollapsed, options.size) {
                 if (state.screen == Screen.ROUTE_PREVIEW) state.route?.let {
                     kotlinx.coroutines.delay(250) // le panneau a pris sa nouvelle hauteur
-                    c.overview(it.points, sheetPx + 60)
+                    c.overview(it.points, sheetPx + 60, options.filter { o -> o !== it }.map { o -> o.points })
                 }
             }
             LaunchedEffect(c, state.selected) {
@@ -428,5 +437,29 @@ fun MapScreen(
             )
         }
         if (managePlaces) ManagePlacesDialog(places, vm.placesActions) { managePlaces = false }
+    }
+}
+
+/**
+ * Étiquettes de durée des itinéraires proposés : chacune posée sur la partie de l'itinéraire la plus éloignée
+ * des autres (là où l'on voit qu'il passe ailleurs). L'itinéraire choisi a sa durée, les autres l'écart (« +6 min »).
+ */
+private fun routeLabels(options: List<fr.navgps.app.routing.Route>, selected: fr.navgps.app.routing.Route?): List<fr.navgps.app.map.MapController.RouteLabel> {
+    val base = selected?.durationMillis ?: options.minOf { it.durationMillis }
+    return options.mapIndexedNotNull { i, r ->
+        if (r.points.size < 2) return@mapIndexedNotNull null
+        val total = r.cumulative.last()
+        var best: LatLon? = null; var bestD = -1.0
+        for (k in 1..39) {
+            val p = fr.navgps.app.core.Geo.pointAt(r.points, r.cumulative, total * k / 40.0)
+            val d = options.filter { it !== r && it.points.size >= 2 }
+                .minOfOrNull { o -> fr.navgps.app.core.Geo.project(p, o.points, o.cumulative)?.offsetMeters ?: Double.MAX_VALUE } ?: 0.0
+            if (d > bestD) { bestD = d; best = p }
+        }
+        val sel = r === selected
+        val diff = (r.durationMillis - base) / 60_000
+        val text = if (sel || diff == 0L) fr.navgps.app.navigation.Format.durationShort(r.durationMillis)
+            else "${fr.navgps.app.navigation.Format.durationShort(r.durationMillis)}\n${if (diff > 0) "+" else "−"}${kotlin.math.abs(diff)} min"
+        fr.navgps.app.map.MapController.RouteLabel(best!!, text, sel, i)
     }
 }

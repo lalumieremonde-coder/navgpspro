@@ -195,7 +195,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            settings.collect { s -> if (_state.value.screen == Screen.BROWSE) _state.update { it.copy(mode = s.defaultMode) } }
+            settings.collect { s ->
+                fr.navgps.app.routing.ValhallaJson.bike = s.bike
+                if (_state.value.screen == Screen.BROWSE) _state.update { it.copy(mode = s.defaultMode) }
+            }
         }
         viewModelScope.launch {
             queryFlow.debounce(180).collect { q -> runSearch(q) }
@@ -883,7 +886,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 ". (Estimation à vol d'oiseau : la route peut aussi passer par une carte voisine.)"
             b == null -> g.coverage.missingMessage(to, "La destination")
             a == null -> g.coverage.missingMessage(from, "Le départ")
-            a.info.id != b.info.id && _state.value.mode == TravelMode.FOOT -> "À pied, le trajet doit rester sur une seule carte."
+            a.info.id != b.info.id && _state.value.mode != TravelMode.CAR -> "${if (_state.value.mode == TravelMode.BIKE) "À vélo" else "À pied"}, le trajet doit rester sur une seule carte."
             a.info.id != b.info.id -> "Aucun passage trouvé entre les cartes « ${a.info.name} » et « ${b.info.name} ». " +
                 "La route passe sans doute par une carte voisine qui n'est pas installée."
             else -> null

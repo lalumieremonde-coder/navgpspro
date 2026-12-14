@@ -46,11 +46,20 @@ c = get_config(tile_extract="", tile_dir=os.path.abspath("tiles"))
 c["mjolnir"]["admin"] = os.path.abspath("admins.sqlite")
 c["mjolnir"]["timezone"] = ""
 c["mjolnir"]["concurrency"] = os.cpu_count()
+# Altitude (relief SRTM/Tilezen) : pente de chaque tronçon, utilisée par le vélo (plus lent en montée)
+c["additional_data"]["elevation"] = os.path.abspath("elevation")
 json.dump(c, open("valhalla.json", "w"), indent=1)
 PY
 "$VBIN/valhalla_build_admins" -c valhalla.json data.osm.pbf
-"$VBIN/valhalla_build_tiles" -c valhalla.json data.osm.pbf
-rm -f data.osm.pbf ./*.bin
+# Graphe d'abord, puis le relief des seules dalles couvertes, puis la suite (pentes calculées)
+"$VBIN/valhalla_build_tiles" -c valhalla.json -e build data.osm.pbf
+for i in 1 2 3; do
+  python3 -c "import sys; from valhalla.valhalla_build_elevation import main; sys.argv=['valhalla_build_elevation','-t','-c','valhalla.json','-o','elevation','-p','8']; main()" && break
+  echo "Relief : nouvel essai ($i)"; sleep 30
+done
+du -sh elevation || true
+"$VBIN/valhalla_build_tiles" -c valhalla.json -s enhance data.osm.pbf
+rm -rf data.osm.pbf ./*.bin elevation
 du -sh tiles
 
 # 4. Paquets par région

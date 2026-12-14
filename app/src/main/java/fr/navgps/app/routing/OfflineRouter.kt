@@ -339,7 +339,7 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
 
     /** Trajet voiture qui change de jeu de tuiles : meilleur passage de frontière (matrices de durées), puis tronçons mis bout à bout. */
     private fun crossDataset(from: LatLon, to: LatLon, mode: TravelMode, mainRoads: Boolean): Route? {
-        if (mode != TravelMode.CAR) { lastMultiError = "À pied, le trajet doit rester dans un même jeu de cartes."; return null }
+        if (mode != TravelMode.CAR) { lastMultiError = (if (mode == TravelMode.BIKE) "À vélo" else "À pied") + ", le trajet doit rester dans un même jeu de cartes."; return null }
         val a = datasetAt(from) ?: return null; val b = datasetAt(to) ?: return null
         val path = datasetPath(a, b) ?: run {
             lastMultiError = "Aucun passage de frontière connu entre ces cartes. Mettez à jour le réseau routier dans « Cartes hors ligne »."

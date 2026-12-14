@@ -77,6 +77,8 @@ class MapController(
     var onUserMovedMap: (() -> Unit)? = null
     var onMapLongPress: ((LatLon) -> Unit)? = null
     var onFeatureTap: ((name: String, LatLon) -> Unit)? = null
+    /** Toucher un itinéraire alternatif (ou son étiquette) sur la carte : son numéro d'option. */
+    var onAlternativeTap: ((Int) -> Unit)? = null
 
     init {
         map.uiSettings.apply {
@@ -103,6 +105,12 @@ class MapController(
         map.addOnMapClickListener { ll ->
             val pt = map.projection.toScreenLocation(ll)
             val box = android.graphics.RectF(pt.x - 24, pt.y - 24, pt.x + 24, pt.y + 24)
+            // Un autre itinéraire proposé : on le choisit (comme sur Maps)
+            if (style?.getLayer(L_ALT) != null) {
+                val alt = map.queryRenderedFeatures(box, L_ALT_LABEL, L_ALT).firstOrNull { it.hasProperty("idx") }
+                val idx = alt?.getNumberProperty("idx")?.toInt() ?: -1
+                if (idx >= 0 && onAlternativeTap != null) { onAlternativeTap?.invoke(idx); return@addOnMapClickListener true }
+            }
             val ids = style?.layers?.map { it.id }?.filter { it.startsWith("poi-") || it.startsWith("place-") || it == L_RESULTS }
                 ?.toTypedArray() ?: emptyArray()
             val f = if (ids.isEmpty()) null else map.queryRenderedFeatures(box, *ids).firstOrNull()
@@ -138,6 +146,7 @@ class MapController(
         }
         s.addSource(GeoJsonSource(S_ROUTE))
         s.addSource(GeoJsonSource(S_ALT))
+        s.addSource(GeoJsonSource(S_LABELS))
         s.addSource(GeoJsonSource(S_POS))
         s.addSource(GeoJsonSource(S_DEST))
         s.addSource(GeoJsonSource(S_RESULTS))
@@ -153,8 +162,12 @@ class MapController(
                 Expression.stop(10, base * 0.5f), Expression.stop(15, base), Expression.stop(19, base * 3.2f),
             )
         }
+        // Autres itinéraires proposés : gris-bleu avec un liseré, sous l'itinéraire choisi (bleu vif)
+        addBelow(LineLayer(L_ALT_CASE, S_ALT).withProperties(
+            PF.lineColor(if (d) "#1E2F4F" else "#6F82A3"), PF.lineWidth(w(9f)),
+            PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND)))
         addBelow(LineLayer(L_ALT, S_ALT).withProperties(
-            PF.lineColor(if (d) "#3B5B8F" else "#9DB2D3"), PF.lineWidth(w(6f)), PF.lineOpacity(0.8f),
+            PF.lineColor(if (d) "#5B7BB0" else "#B5C6E0"), PF.lineWidth(w(6f)),
             PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND)))
         addBelow(LineLayer(L_ROUTE_GLOW, S_ROUTE).withProperties(
             PF.lineColor(if (d) "#22D3EE" else "#4C8DF6"), PF.lineWidth(w(18f)), PF.lineBlur(10f), PF.lineOpacity(if (d) 0.55f else 0.3f),
@@ -168,6 +181,16 @@ class MapController(
         addBelow(LineLayer(L_ROUTE_CORE, S_ROUTE).withProperties(
             PF.lineColor(if (d) "#E0FBFF" else "#8AB4F8"), PF.lineWidth(w(1.6f)), PF.lineOpacity(0.85f),
             PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND)))
+
+        // Étiquettes de durée sur chaque itinéraire (« 1 h 05 », « +6 min »)
+        s.addLayer(SymbolLayer(L_ALT_LABEL, S_LABELS).withProperties(
+            PF.textField(Expression.get("label")), PF.textFont(arrayOf("NotoSans-Bold")), PF.textSize(13f),
+            PF.textColor(Expression.match(Expression.get("sel"), Expression.literal(1), Expression.color(android.graphics.Color.WHITE),
+                Expression.color(if (d) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#1F2A44")))),
+            PF.textHaloColor(Expression.match(Expression.get("sel"), Expression.literal(1), Expression.color(android.graphics.Color.parseColor("#1A73E8")),
+                Expression.color(if (d) android.graphics.Color.parseColor("#3B4B6B") else android.graphics.Color.WHITE))),
+            PF.textHaloWidth(4f), PF.textAllowOverlap(true), PF.textIgnorePlacement(true),
+            PF.symbolSortKey(Expression.get("sel"))))
 
         // Résultats de recherche / POI
         s.addLayer(CircleLayer(L_RESULTS, S_RESULTS).withProperties(
@@ -302,13 +325,15 @@ class MapController(
         shownPos?.let { moveCamera(it, shownBearing, animate = true, durationMs = 700) }
     }
 
-    fun overview(points: List<LatLon>, bottomPadding: Int) {
+    fun overview(points: List<LatLon>, bottomPadding: Int, others: List<List<LatLon>> = emptyList()) {
         if (released) return
         if (points.size < 2) return
         follow = false
         onFollowLost?.invoke()
         val b = LatLngBounds.Builder()
         points.forEach { b.include(LatLng(it.lat, it.lon)) }
+        // Tous les itinéraires proposés restent visibles pour les comparer
+        others.forEach { l -> l.forEachIndexed { i, p -> if (i % 8 == 0) b.include(LatLng(p.lat, p.lon)) } }
         // Le panneau peut occuper presque tout l'écran : on garde toujours au moins un quart de la hauteur pour la carte
         val h = viewHeight().takeIf { it > 0 } ?: 2000
         val bottom = bottomPadding.coerceIn(0, (h * 0.75).toInt() - 220)
@@ -344,12 +369,26 @@ class MapController(
     fun showRoute(points: List<LatLon>?) = setLine(S_ROUTE, points)
     fun showAlternative(points: List<LatLon>?) = setLine(S_ALT, points)
 
-    /** Itinéraires non choisis (en gris), plusieurs à la fois. */
-    fun showAlternatives(lines: List<List<LatLon>>) {
+    /** Un itinéraire à dessiner : ses points, son numéro d'option (-1 : pas sélectionnable). */
+    data class AltLine(val points: List<LatLon>, val index: Int = -1)
+    /** Étiquette posée sur un itinéraire : durée, et si c'est l'itinéraire choisi. */
+    data class RouteLabel(val at: LatLon, val text: String, val selected: Boolean, val index: Int = -1)
+
+    /** Itinéraires non choisis (gris-bleu), tous à la fois ; un toucher dessus le choisit. */
+    fun showAlternatives(lines: List<AltLine>, labels: List<RouteLabel> = emptyList()) {
         if (released) return
         val src = style?.getSource(S_ALT) as? GeoJsonSource ?: return
-        src.setGeoJson(FeatureCollection.fromFeatures(lines.filter { it.size >= 2 }.map { l ->
-            Feature.fromGeometry(LineString.fromLngLats(l.map { Point.fromLngLat(it.lon, it.lat) }))
+        src.setGeoJson(FeatureCollection.fromFeatures(lines.filter { it.points.size >= 2 }.map { l ->
+            Feature.fromGeometry(LineString.fromLngLats(l.points.map { Point.fromLngLat(it.lon, it.lat) })).apply {
+                if (l.index >= 0) addNumberProperty("idx", l.index)
+            }
+        }))
+        (style?.getSource(S_LABELS) as? GeoJsonSource)?.setGeoJson(FeatureCollection.fromFeatures(labels.map { lb ->
+            Feature.fromGeometry(Point.fromLngLat(lb.at.lon, lb.at.lat)).apply {
+                addStringProperty("label", lb.text)
+                addNumberProperty("sel", if (lb.selected) 1 else 0)
+                if (lb.index >= 0) addNumberProperty("idx", lb.index)
+            }
         }))
     }
 
@@ -403,6 +442,9 @@ class MapController(
         private const val L_STOPS = "navgps-stops"
         private const val L_STOPS_LABEL = "navgps-stops-label"
         private const val L_ALT = "nav-route-alt"
+        private const val L_ALT_CASE = "nav-route-alt-case"
+        private const val L_ALT_LABEL = "nav-route-labels"
+        private const val S_LABELS = "nav-route-labels"
         private const val L_ROUTE_GLOW = "nav-route-glow"
         private const val L_ROUTE_CASE = "nav-route-case"
         private const val L_ROUTE = "nav-route-line"

@@ -50,6 +50,8 @@ data class AppSettings(
     val vehicle: fr.navgps.app.routing.Vehicle? = null,
     /** Tarif moyen des péages (€/km, voiture) pour estimer leur prix. */
     val tollRatePerKm: Float = 0.11f,
+    // --- Vélo ---
+    val bike: fr.navgps.app.routing.BikeOptions = fr.navgps.app.routing.BikeOptions(),
 )
 
 class SettingsRepository(private val context: Context) {
@@ -76,6 +78,9 @@ class SettingsRepository(private val context: Context) {
         val simFactor = floatPreferencesKey("sim_factor")
         val vehicle = stringPreferencesKey("vehicle")
         val tollRate = floatPreferencesKey("toll_rate")
+        val bikeSpeed = androidx.datastore.preferences.core.intPreferencesKey("bike_speed")
+        val bikeType = stringPreferencesKey("bike_type")
+        val bikeHills = booleanPreferencesKey("bike_avoid_hills")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -104,6 +109,11 @@ class SettingsRepository(private val context: Context) {
         simFactor = this[K.simFactor] ?: 1f,
         vehicle = fr.navgps.app.routing.Vehicle.decode(this[K.vehicle]),
         tollRatePerKm = this[K.tollRate] ?: 0.11f,
+        bike = fr.navgps.app.routing.BikeOptions(
+            speedKmh = this[K.bikeSpeed] ?: 16,
+            type = this[K.bikeType]?.let { runCatching { fr.navgps.app.routing.BikeType.valueOf(it) }.getOrNull() } ?: fr.navgps.app.routing.BikeType.HYBRID,
+            avoidHills = this[K.bikeHills] ?: false,
+        ),
     )
 
     suspend fun setCarIcon(v: CarIcon) = context.dataStore.edit { it[K.car] = v.name }
@@ -129,5 +139,8 @@ class SettingsRepository(private val context: Context) {
         if (v == null) it.remove(K.vehicle) else it[K.vehicle] = v.encode()
     }
     suspend fun setTollRate(v: Float) = context.dataStore.edit { it[K.tollRate] = v.coerceIn(0f, 1f) }
+    suspend fun setBike(v: fr.navgps.app.routing.BikeOptions) = context.dataStore.edit {
+        it[K.bikeSpeed] = v.speedKmh.coerceIn(5, 45); it[K.bikeType] = v.type.name; it[K.bikeHills] = v.avoidHills
+    }
     suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
 }

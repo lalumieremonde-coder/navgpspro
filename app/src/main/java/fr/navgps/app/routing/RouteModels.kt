@@ -5,6 +5,7 @@ import fr.navgps.app.core.LatLon
 enum class TravelMode(val profile: String, val label: String) {
     CAR("car", "Voiture"),
     FOOT("foot", "À pied"),
+    BIKE("bicycle", "Vélo"),
 }
 
 /** Type de manœuvre, indépendant de GraphHopper. */
