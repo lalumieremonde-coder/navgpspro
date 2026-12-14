@@ -10,7 +10,7 @@ on:
       datasets:
         description: "Jeux à construire (JSON), par défaut tous"
         required: false
-        default: '["france","iberie","italie","pays-bas"]'
+        default: '["france","iberie","italie","pays-bas","allemagne"]'
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dataset: ${{ fromJSON(github.event.inputs.datasets || '["france","iberie","italie","pays-bas"]') }}
+        dataset: ${{ fromJSON(github.event.inputs.datasets || '["france","iberie","italie","pays-bas","allemagne"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Place disque

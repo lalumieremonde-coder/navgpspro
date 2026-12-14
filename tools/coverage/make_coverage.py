@@ -5,7 +5,8 @@ de la liste intégrée, pour savoir quelle carte couvre un lieu (avertissement �
 Sources (domaine public / licence ouverte) :
   départements : https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/departements-avec-outre-mer.geojson
   pays         : https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson
-Usage : make_coverage.py <departements.geojson> <ne_countries.geojson> <regions_builtin.json> <sortie.json>
+  Länder       : https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson
+Usage : make_coverage.py <departements.geojson> <ne_countries.geojson> <regions_builtin.json> <sortie.json> [<ne_admin1.geojson>]
 """
 import json, sys
 
@@ -43,15 +44,28 @@ def simplify(poly):
 COUNTRY = {"belgique": "BEL", "luxembourg": "LUX", "suisse": "CHE", "monaco": "MCO", "andorre": "AND",
            "portugal": "PRT", "espagne": "ESP", "italie": "ITA", "pays-bas": "NLD"}
 
-def main(dep_path, ne_path, builtin_path, out_path):
+# Régions allemandes : Länder (codes ISO 3166-2) d'après les extraits Geofabrik
+LAND = {"baden-wuerttemberg": "DE-BW", "bayern": "DE-BY", "berlin": "DE-BE", "brandenburg": "DE-BB", "bremen": "DE-HB",
+        "hamburg": "DE-HH", "hessen": "DE-HE", "mecklenburg-vorpommern": "DE-MV", "niedersachsen": "DE-NI",
+        "nordrhein-westfalen": "DE-NW", "rheinland-pfalz": "DE-RP", "saarland": "DE-SL", "sachsen": "DE-SN",
+        "sachsen-anhalt": "DE-ST", "schleswig-holstein": "DE-SH", "thueringen": "DE-TH"}
+
+def main(dep_path, ne_path, builtin_path, out_path, admin1_path=None):
     deps = {f["properties"]["code"]: f["geometry"] for f in json.load(open(dep_path))["features"]}
     ne = {f["properties"]["ADM0_A3"]: f["geometry"] for f in json.load(open(ne_path))["features"]}
     regions = json.load(open(builtin_path))["regions"]
+    adm1 = {}
+    if admin1_path:
+        for f in json.load(open(admin1_path))["features"]:
+            code = f["properties"].get("iso_3166_2")
+            if code and code.startswith("DE-"): adm1[code] = f["geometry"]
     out = {}
     for r in regions:
         geoms = []
         if r["id"] in COUNTRY:
             geoms = [ne[COUNTRY[r["id"]]]]
+        elif r["id"].startswith("de-"):
+            geoms = [adm1[LAND[s.rsplit("/", 1)[1]]] for s in r["sources"]]
         else:
             for code in r["ban"]:
                 geoms.append(deps[code])
@@ -65,4 +79,4 @@ def main(dep_path, ne_path, builtin_path, out_path):
     json.dump({"version": 1, "regions": out}, open(out_path, "w"), separators=(",", ":"))
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])

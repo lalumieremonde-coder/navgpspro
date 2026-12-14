@@ -7,7 +7,6 @@ import com.graphhopper.reader.ReaderNode
 import com.graphhopper.reader.ReaderRelation
 import com.graphhopper.reader.ReaderWay
 import com.graphhopper.reader.osm.OSMInputFile
-import fr.navgps.app.search.SearchRepository
 import java.io.File
 import java.util.zip.GZIPInputStream
 import kotlin.math.cos
@@ -141,7 +140,7 @@ class SearchIndexBuild(
         for ((key, a) in acc) {
             val name = streetNames[(key ushr 32).toInt()]; val city = cityNames[(key and 0xffffffffL).toInt()]
             sink.add(name, city, "street", null, a[0] / a[2], a[1] / a[2])
-            seen += SearchRepository.normalize(name) + "|" + SearchRepository.normalize(city)
+            seen += fr.navgps.app.search.TextNormalize.normalize(name) + "|" + fr.navgps.app.search.TextNormalize.normalize(city)
         }
         val nStreets = acc.size
 
@@ -160,14 +159,14 @@ class SearchIndexBuild(
             banRecords?.invoke(onBan)
             for ((k, a) in streetsBan) {
                 val (voie, cp, commune) = k.split('\u0000')
-                if (!seen.add(SearchRepository.normalize(voie) + "|" + SearchRepository.normalize(commune))) continue
+                if (!seen.add(fr.navgps.app.search.TextNormalize.normalize(voie) + "|" + fr.navgps.app.search.TextNormalize.normalize(commune))) continue
                 sink.add(voie, "$cp $commune".trim(), "street", null, a[0] / a[2], a[1] / a[2])
             }
         }
         // Rues de l'ancien index absentes de la nouvelle construction (voies BAN sans numéro…)
         oldStreets?.invoke { name, detail, lat, lon ->
             val city = detail.substringAfter(' ', detail).takeIf { detail.take(5).all { it.isDigit() } } ?: detail
-            if (seen.add(SearchRepository.normalize(name) + "|" + SearchRepository.normalize(city))) sink.add(name, detail, "street", null, lat, lon)
+            if (seen.add(fr.navgps.app.search.TextNormalize.normalize(name) + "|" + fr.navgps.app.search.TextNormalize.normalize(city))) sink.add(name, detail, "street", null, lat, lon)
         }
         onProgress?.invoke("Lieux", 0.9f)
         // Lieux (POI) et adresses OSM

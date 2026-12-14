@@ -454,6 +454,154 @@
    "ban": []
   },
   {
+   "id": "de-bade-wurtemberg",
+   "name": "Bade-Wurtemberg",
+   "group": "Allemagne",
+   "description": "Stuttgart, Karlsruhe, Fribourg",
+   "pbfMb": 560,
+   "sizeMb": 1344,
+   "sources": [
+    "europe/germany/baden-wuerttemberg"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-baviere",
+   "name": "Bavière",
+   "group": "Allemagne",
+   "description": "Munich, Nuremberg, Augsbourg",
+   "pbfMb": 800,
+   "sizeMb": 1920,
+   "sources": [
+    "europe/germany/bayern"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-berlin-brandebourg",
+   "name": "Berlin et Brandebourg",
+   "group": "Allemagne",
+   "description": "Berlin, Potsdam",
+   "pbfMb": 220,
+   "sizeMb": 528,
+   "sources": [
+    "europe/germany/berlin",
+    "europe/germany/brandenburg"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-hesse",
+   "name": "Hesse",
+   "group": "Allemagne",
+   "description": "Francfort, Wiesbaden, Cassel",
+   "pbfMb": 330,
+   "sizeMb": 792,
+   "sources": [
+    "europe/germany/hessen"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-basse-saxe-breme",
+   "name": "Basse-Saxe et Brême",
+   "group": "Allemagne",
+   "description": "Hanovre, Brême, Brunswick",
+   "pbfMb": 660,
+   "sizeMb": 1584,
+   "sources": [
+    "europe/germany/niedersachsen",
+    "europe/germany/bremen"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-mecklembourg",
+   "name": "Mecklembourg-Poméranie-Occidentale",
+   "group": "Allemagne",
+   "description": "Rostock, Schwerin",
+   "pbfMb": 110,
+   "sizeMb": 264,
+   "sources": [
+    "europe/germany/mecklenburg-vorpommern"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-rhenanie-du-nord-westphalie",
+   "name": "Rhénanie-du-Nord-Westphalie",
+   "group": "Allemagne",
+   "description": "Cologne, Düsseldorf, Dortmund",
+   "pbfMb": 780,
+   "sizeMb": 1872,
+   "sources": [
+    "europe/germany/nordrhein-westfalen"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-rhenanie-palatinat-sarre",
+   "name": "Rhénanie-Palatinat et Sarre",
+   "group": "Allemagne",
+   "description": "Mayence, Coblence, Sarrebruck",
+   "pbfMb": 280,
+   "sizeMb": 672,
+   "sources": [
+    "europe/germany/rheinland-pfalz",
+    "europe/germany/saarland"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-saxe",
+   "name": "Saxe",
+   "group": "Allemagne",
+   "description": "Dresde, Leipzig, Chemnitz",
+   "pbfMb": 270,
+   "sizeMb": 648,
+   "sources": [
+    "europe/germany/sachsen"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-saxe-anhalt",
+   "name": "Saxe-Anhalt",
+   "group": "Allemagne",
+   "description": "Magdebourg, Halle",
+   "pbfMb": 130,
+   "sizeMb": 312,
+   "sources": [
+    "europe/germany/sachsen-anhalt"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-schleswig-holstein-hambourg",
+   "name": "Schleswig-Holstein et Hambourg",
+   "group": "Allemagne",
+   "description": "Hambourg, Kiel, Lübeck",
+   "pbfMb": 200,
+   "sizeMb": 480,
+   "sources": [
+    "europe/germany/schleswig-holstein",
+    "europe/germany/hamburg"
+   ],
+   "ban": []
+  },
+  {
+   "id": "de-thuringe",
+   "name": "Thuringe",
+   "group": "Allemagne",
+   "description": "Erfurt, Iéna",
+   "pbfMb": 140,
+   "sizeMb": 336,
+   "sources": [
+    "europe/germany/thueringen"
+   ],
+   "ban": []
+  },
+  {
    "id": "alsace",
    "name": "Alsace",
    "group": "Anciennes régions (téléphones avec peu de mémoire)",
