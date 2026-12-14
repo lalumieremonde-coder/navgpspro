@@ -32,6 +32,8 @@ class NavGpsApp : Application() {
     val settings by lazy { SettingsRepository(this) }
     val regions by lazy { RegionRepository(this, http) }
     val router by lazy { OfflineRouter { dir -> fr.navgps.app.routing.ValhallaAndroid(dir) } }
+    /** Reprise des cartes de NavGPS (GraphHopper) déjà présentes sur le téléphone. */
+    val navgpsImport by lazy { fr.navgps.app.data.NavGpsImport(this) }
     /** Réseau routier Valhalla (tuiles publiées sur GitHub). */
     val routingTiles by lazy { fr.navgps.app.data.RoutingTiles(this, http) { fr.navgps.app.data.RoutingTiles.DEFAULT_BASE } }
     val onlineSearch by lazy { fr.navgps.app.search.OnlineSearch(http) }

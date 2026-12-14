@@ -619,7 +619,15 @@ fun NoRegionState(onOpenRegions: () -> Unit, onOpenSettings: () -> Unit) {
                         "Pour naviguer sans Internet, installez d'abord une région : carte, itinéraires et recherche d'adresses seront ensuite disponibles hors ligne.",
                         color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
-                    GradientButton("Télécharger une région", Icons.Filled.Download, onClick = onOpenRegions, modifier = Modifier.fillMaxWidth())
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    val imp = (ctx.applicationContext as fr.navgps.app.NavGpsApp).navgpsImport
+                    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { imp.refresh() } }
+                    val fromNavGps = imp.available.let { f -> androidx.compose.runtime.produceState(f.value, f) { f.collect { value = it } } }.value.orEmpty()
+                    if (fromNavGps.isNotEmpty()) Text(
+                        "NavGPS est installé avec ${fromNavGps.size} carte${if (fromNavGps.size > 1) "s" else ""} : vous pourrez les reprendre sans les retélécharger.",
+                        color = NavColors.Orange, style = MaterialTheme.typography.bodyMedium,
+                    )
+                    GradientButton(if (fromNavGps.isNotEmpty()) "Reprendre les cartes de NavGPS" else "Télécharger une région", Icons.Filled.Download, onClick = onOpenRegions, modifier = Modifier.fillMaxWidth())
                     Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(6.dp), horizontalArrangement = Arrangement.Center) {
                         Icon(Icons.Filled.Explore, null, tint = NavColors.Orange, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))

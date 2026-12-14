@@ -209,6 +209,7 @@ fun RegionsScreen(onBack: () -> Unit) {
                     if (night.isNotEmpty()) TextButton(onClick = { app.mapUpdates.cancelNight() }) { Text("Annuler la nuit", color = NavColors.TextDim) }
                 }
             }
+            item { NavGpsImportCard(app) }
             if (installed.isNotEmpty()) item { RoutingCard(app, installed) }
             downloads["import"]?.let { st -> item { StateLine("Import du fichier", st) { app.regions.clearState("import") } } }
 
@@ -518,5 +519,65 @@ private fun RoutingCard(app: fr.navgps.app.NavGpsApp, installed: List<fr.navgps.
             }
         }
         msg?.let { Text(it, color = NavColors.Sky, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+
+/** Cartes déjà présentes dans NavGPS (version GraphHopper) : reprise sans nouveau téléchargement. */
+@Composable
+private fun NavGpsImportCard(app: fr.navgps.app.NavGpsApp) {
+    val imp = app.navgpsImport
+    val list by imp.available.collectAsState()
+    val busy by imp.busy.collectAsState()
+    val msg by imp.message.collectAsState()
+    val installedNow by app.regions.installed.collectAsState()
+    LaunchedEffect(installedNow.size) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { imp.refresh() } }
+    var ask by remember { mutableStateOf(false) }
+    val regions = list.orEmpty()
+    if (regions.isEmpty() && busy == null && msg == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Cartes de NavGPS", style = MaterialTheme.typography.titleMedium)
+        when {
+            busy != null -> {
+                Text(busy!!.first, color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(progress = { busy!!.second }, modifier = Modifier.fillMaxWidth(), color = NavColors.Cyan)
+            }
+            regions.isNotEmpty() -> {
+                val mb = regions.sumOf { it.bytes } / 1_000_000
+                Text("NavGPS a déjà ${regions.size} carte${if (regions.size > 1) "s" else ""} sur ce téléphone (${regions.joinToString(", ") { it.info.name }}, ${formatSize(mb.toInt())}). " +
+                    "NavGPS Pro peut les reprendre sans les retélécharger ; seul le réseau routier Valhalla sera téléchargé.",
+                    color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = { ask = true }) { Text("Reprendre les cartes de NavGPS", color = NavColors.Orange) }
+            }
+        }
+        msg?.let { Text(it, color = NavColors.Sky, style = MaterialTheme.typography.bodySmall) }
+    }
+    if (ask) {
+        val free = remember { imp.freeBytes() / 1_000_000 }
+        val biggest = regions.maxOfOrNull { it.bytes / 1_000_000 } ?: 0
+        val total = regions.sumOf { it.bytes } / 1_000_000
+        AlertDialog(
+            onDismissRequest = { ask = false },
+            containerColor = NavColors.Navy,
+            title = { Text("Reprendre ${regions.size} carte${if (regions.size > 1) "s" else ""} de NavGPS") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.scrollableColumn()) {
+                    Text("• Déplacer : chaque carte passe dans NavGPS Pro et est aussitôt retirée de NavGPS. Rien n'est en double ; il suffit d'environ ${formatSize(biggest.toInt() + 200)} libres (libre : ${formatSize(free.toInt())}). NavGPS n'aura plus ces cartes.", color = NavColors.Text)
+                    Text("• Copier : NavGPS garde aussi ses cartes, en secours. Il faut environ ${formatSize(total.toInt() + 200)} libres en plus.", color = NavColors.Text)
+                    Text("Le réseau routier Valhalla de chaque carte est ensuite téléchargé (quelques centaines de Mo par région). Wi-Fi conseillé. Gardez NavGPS Pro ouvert pendant la reprise.", color = NavColors.TextDim)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { ask = false; imp.start(app.appScope, regions.map { it.info.id }, move = true) }) { Text("Déplacer", color = NavColors.Orange) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(enabled = free > total + 200, onClick = { ask = false; imp.start(app.appScope, regions.map { it.info.id }, move = false) }) {
+                        Text("Copier", color = if (free > total + 200) NavColors.Cyan else NavColors.TextDim)
+                    }
+                    TextButton(onClick = { ask = false }) { Text("Annuler", color = NavColors.Sky) }
+                }
+            },
+        )
     }
 }
