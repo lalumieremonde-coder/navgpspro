@@ -119,25 +119,40 @@ object FuelModel {
         else -> "Route"
     }
 
+    private fun group(rc: String?): String = when (rc) {
+        "motorway" -> "A"; "trunk", "primary" -> "N"; "secondary", "tertiary", "unclassified" -> "D"; else -> "V"
+    }
+
     fun estimate(route: Route, vehicle: Vehicle): FuelUse {
         val c = route.cumulative
         val by = LinkedHashMap<String, Double>()
         var total = 0.0
         fun add(meters: Double, millis: Long, rc: String?) {
             if (meters <= 0) return
-            val v = if (millis > 0) meters / (millis / 1000.0) * 3.6 else 50.0
-            // Les vitesses de GraphHopper sont des moyennes sans arrêts : en ville on ajoute feux et priorités
-            val eff = if (v < 45) v * 0.7 else v
+            // Vitesse moyenne du morceau, bornée à des valeurs plausibles (un morceau très court peut donner n'importe quoi)
+            val v = (if (millis > 0) meters / (millis / 1000.0) * 3.6 else 50.0).coerceIn(20.0, 130.0)
+            // En ville, feux et priorités : un peu plus qu'à vitesse constante
+            val eff = if (v < 45) v * 0.85 else v
             val amount = per100(vehicle, eff) * meters / 100_000.0
             total += amount
             val t = type(rc, v)
             by[t] = (by[t] ?: 0.0) + amount
         }
         if (route.times.isNotEmpty() && c.isNotEmpty()) {
+            // Les tronçons de Valhalla sont très courts (quelques dizaines de mètres) : on les regroupe en morceaux
+            // d'au moins 2 km du même type de route avant de calculer la vitesse. Calculée tronçon par tronçon,
+            // la vitesse était parfois absurde (5 km/h) et la consommation, très sensible aux basses vitesses, explosait.
+            var accM = 0.0; var accMs = 0L; var accRc: String? = null
+            fun flush() { if (accM > 0) add(accM, accMs, accRc); accM = 0.0; accMs = 0L }
             for (t in route.times) {
                 val f = t.first.coerceIn(0, c.size - 1); val l = t.last.coerceIn(0, c.size - 1)
-                add(c[l] - c[f], t.value.toLongOrNull() ?: 0L, route.spanAt(route.roadClasses, f)?.value)
+                val rc = route.spanAt(route.roadClasses, f)?.value
+                if (accM > 0 && group(rc) != group(accRc) && accM >= 300) flush()
+                if (accM == 0.0) accRc = rc
+                accM += c[l] - c[f]; accMs += t.value.toLongOrNull() ?: 0L
+                if (accM >= 2_000) flush()
             }
+            flush()
         } else add(route.distanceMeters, route.durationMillis, null)
         val order = listOf("Ville", "Route", "Voie rapide", "Autoroute")
         return FuelUse(total, vehicle.energy.unit, order.mapNotNull { k -> by[k]?.let { k to it } }, vehicle.isEstimated)
