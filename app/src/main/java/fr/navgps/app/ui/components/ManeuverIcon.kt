@@ -26,6 +26,8 @@ fun ManeuverType.icon(): ImageVector = when (this) {
     ManeuverType.SHARP_RIGHT -> Icons.Filled.TurnSharpRight
     ManeuverType.KEEP_LEFT -> Icons.Filled.ForkLeft
     ManeuverType.KEEP_RIGHT -> Icons.Filled.ForkRight
+    ManeuverType.EXIT_LEFT -> Icons.Filled.TurnSlightLeft
+    ManeuverType.EXIT_RIGHT -> Icons.Filled.TurnSlightRight
     ManeuverType.UTURN -> Icons.Filled.UTurnLeft
     ManeuverType.ROUNDABOUT, ManeuverType.LEAVE_ROUNDABOUT -> Icons.Filled.RoundaboutRight
     ManeuverType.ARRIVE, ManeuverType.VIA -> Icons.Filled.Flag

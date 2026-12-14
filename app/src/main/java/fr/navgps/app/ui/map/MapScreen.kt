@@ -351,8 +351,8 @@ fun MapScreen(
                 Screen.ROUTE_PREVIEW -> RoutePreviewSheet(
                     state = state,
                     onMode = vm::setMode,
-                    onStart = { vm.startNavigation(false) },
-                    onSimulate = { vm.startNavigation(true) },
+                    onStart = { vm.requestStart(false) },
+                    onSimulate = { vm.requestStart(true) },
                     onClose = vm::clearTrip,
                     onPickOrigin = vm::pickOrigin,
                     onSave = { saveFullTrip = true; saving = true },
@@ -403,6 +403,12 @@ fun MapScreen(
 
         if (state.arrived) ArrivedOverlay(name = state.selected?.name ?: "", onClose = vm::stopNavigation, summary = state.tripSummary)
         if (!state.arrived && state.screen != Screen.NAVIGATION) state.tripSummary?.let { TripSummaryDialog(it, vm::dismissSummary) }
+        // Avant le départ : arrêts au choix (station, borne, aire)
+        if (state.stopAsk != null) {
+            val r = state.route
+            val inf = r?.let { state.routeInfos[it.mode] }
+            if (r != null && inf != null) StopsDialog(r, inf, onSkip = vm::skipStops, onConfirm = vm::applyStops, onDismiss = vm::dismissStops)
+        }
         if (showInfo && state.screen == Screen.ROUTE_PREVIEW) RouteInfoDialog(
             info = state.routeInfos[state.mode], mainRoads = state.route?.mainRoads == true,
             dangerZones = settings.dangerZones, route = state.route, vehicle = settings.vehicle, quote = state.fuelQuote,

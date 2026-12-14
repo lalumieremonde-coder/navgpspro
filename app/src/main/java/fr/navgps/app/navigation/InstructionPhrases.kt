@@ -9,10 +9,16 @@ import kotlin.math.roundToInt
 /** Formulation naturelle des consignes vocales en français. */
 class InstructionPhrases {
 
-    fun start(route: Route, next: Maneuver?, dist: Double): String {
+    /**
+     * Annonce de départ : « C'est parti vers Ramonville-Saint-Agne. Trajet de 123 kilomètres,
+     * environ 1 heure 17, arrivée prévue vers 11 h 35. » puis la première consigne.
+     */
+    fun start(route: Route, next: Maneuver?, dist: Double, destination: String = "", nowMillis: Long = System.currentTimeMillis()): String {
         val total = Format.distanceSpoken(route.distanceMeters)
         val duration = Format.durationSpoken(route.durationMillis)
-        val base = "C'est parti. Trajet de $total, environ $duration."
+        val dest = destination.trim().takeIf { it.isNotEmpty() }?.let { " vers ${SpeechText.expandAbbreviations(it)}" } ?: ""
+        val eta = Format.clockSpoken(nowMillis + route.durationMillis)
+        val base = "C'est parti$dest. Trajet de $total, environ $duration, arrivée prévue vers $eta."
         val first = next?.let { " ${capitalize(inDistance(it, dist))}" } ?: ""
         return base + first
     }
@@ -61,6 +67,10 @@ class InstructionPhrases {
             ManeuverType.SHARP_RIGHT -> "tournez franchement à droite$street"
             ManeuverType.KEEP_LEFT -> "restez sur la gauche$street"
             ManeuverType.KEEP_RIGHT -> "restez sur la droite$street"
+            ManeuverType.EXIT_LEFT, ManeuverType.EXIT_RIGHT -> {
+                val n = m.exitRef?.trim()?.takeIf { it.isNotEmpty() }?.let { " numéro $it" } ?: ""
+                "prenez la sortie$n${if (m.type == ManeuverType.EXIT_LEFT) " à gauche" else ""}$street"
+            }
             ManeuverType.UTURN -> "faites demi-tour dès que possible"
             ManeuverType.ROUNDABOUT ->
                 if (m.exitNumber > 0) "au rond-point, prenez la ${ordinal(m.exitNumber)} sortie$street"
@@ -150,6 +160,14 @@ object Format {
             mm == 0 -> "$h heure${if (h > 1) "s" else ""}"
             else -> "$h heure${if (h > 1) "s" else ""} $mm"
         }
+    }
+
+    /** Heure parlée : « 11 h 35 », « 9 heures ». */
+    fun clockSpoken(epochMillis: Long): String {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = epochMillis }
+        val h = c.get(java.util.Calendar.HOUR_OF_DAY)
+        val m = c.get(java.util.Calendar.MINUTE)
+        return if (m == 0) "$h heure${if (h > 1) "s" else ""}" else "$h h ${"%02d".format(m)}"
     }
 
     fun durationShort(ms: Long): String {

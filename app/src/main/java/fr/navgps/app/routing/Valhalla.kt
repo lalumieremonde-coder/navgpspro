@@ -55,7 +55,8 @@ object ValhallaJson {
         return o
     }
 
-    fun routeRequest(locs: List<VLocation>, mode: TravelMode, mainRoads: Boolean, alternates: Int = 0): String {
+    fun routeRequest(locs: List<VLocation>, mode: TravelMode, mainRoads: Boolean, alternates: Int = 0,
+                     exclude: List<List<LatLon>> = emptyList()): String {
         val r = JSONObject()
         val arr = JSONArray()
         locs.forEachIndexed { i, l ->
@@ -74,6 +75,10 @@ object ValhallaJson {
         r.put("language", "fr-FR")
         r.put("units", "kilometers")
         if (alternates > 0 && locs.size == 2) r.put("alternates", alternates)
+        // Zones interdites (variantes construites par l'application) : anneaux [lon, lat]
+        if (exclude.isNotEmpty()) r.put("exclude_polygons", JSONArray().apply {
+            for (ring in exclude) put(JSONArray().apply { for (p in ring) put(JSONArray().put(p.lon).put(p.lat)) })
+        })
         return r.toString()
     }
 
@@ -201,7 +206,22 @@ object ValhallaJson {
                 type = ManeuverType.ROUNDABOUT
             }
             if (t == -1) { type = ManeuverType.VIA; text = "Vous atteignez votre étape" }
-            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = signText(m.optJSONObject("sign")))
+            val sign = m.optJSONObject("sign")
+            var dest = signText(sign)
+            // « Gardez la droite pour prendre A 620 » en quittant une autoroute ou une rocade : c'est une sortie
+            if (t in 23..24 && dest != null && !text.contains("rester") && isFastRoad(raw.getOrNull(i - 1)?.second?.let { names(it) } ?: "")) {
+                type = if (t == 23) ManeuverType.EXIT_RIGHT else ManeuverType.EXIT_LEFT
+            }
+            if (type == ManeuverType.EXIT_LEFT || type == ManeuverType.EXIT_RIGHT) {
+                // Les directions sont souvent sur la fourche qui suit la sortie : on les annonce dès la sortie
+                val follow = raw.getOrNull(i + 1)
+                if (follow != null && follow.second.optInt("type") in 22..24 &&
+                    cumul[follow.first.coerceIn(0, cumul.size - 1)] - at < 600) {
+                    val extra = signText(follow.second.optJSONObject("sign"))
+                    if (extra != null) dest = ((dest?.split(" · ") ?: emptyList()) + extra.split(" · ")).distinct().take(5).joinToString(" · ")
+                }
+            }
+            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = dest, exitRef = exitNumber(sign))
             i++
         }
         if (maneuvers.isEmpty() || maneuvers.last().type != ManeuverType.ARRIVE) {
@@ -216,6 +236,18 @@ object ValhallaJson {
     private fun names(m: JSONObject): String {
         val a = m.optJSONArray("street_names") ?: return ""
         return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.joinToString(" / ")
+    }
+
+    private val FAST_ROAD = Regex("(^|/ )([AEMN] ?\\d+)|Périphérique|Rocade|Autoroute|Voie [Rr]apide|Autopista|Autovía|Autostrada|Tangenziale|Snelweg")
+
+    /** Autoroute, voie rapide ou rocade d'après ses noms (« A 61 / E 09 / Périphérique Intérieur »). */
+    fun isFastRoad(names: String): Boolean = FAST_ROAD.containsMatchIn(names)
+
+    /** Numéro de sortie du panneau (« 19 »). */
+    fun exitNumber(sign: JSONObject?): String? {
+        val a = sign?.optJSONArray("exit_number_elements") ?: return null
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("text")?.takeIf { s -> s.isNotBlank() } }
+            .firstOrNull()
     }
 
     /** Panneau de sortie de Valhalla : « A61 · Toulouse » (numéro de route, puis direction). */
@@ -239,8 +271,10 @@ object ValhallaJson {
         14 -> ManeuverType.SHARP_LEFT
         15 -> ManeuverType.LEFT
         16 -> ManeuverType.SLIGHT_LEFT
-        18, 20, 23 -> ManeuverType.KEEP_RIGHT
-        19, 21, 24 -> ManeuverType.KEEP_LEFT
+        20 -> ManeuverType.EXIT_RIGHT
+        21 -> ManeuverType.EXIT_LEFT
+        18, 23 -> ManeuverType.KEEP_RIGHT
+        19, 24 -> ManeuverType.KEEP_LEFT
         26 -> ManeuverType.ROUNDABOUT
         27 -> ManeuverType.LEAVE_ROUNDABOUT
         else -> ManeuverType.CONTINUE // 7 devient, 8 continuer, 17 bretelle tout droit, 22 restez au milieu, 25/37/38 insertion, bacs…
@@ -284,12 +318,34 @@ object ValhallaJson {
      * Répartit les tronçons sur les points de l'itinéraire (à la distance parcourue) :
      * classes de routes, vitesses limites, durées par tronçon (ms, ramenées à la durée totale).
      */
-    fun spans(points: List<LatLon>, cumul: DoubleArray, edges: List<Edge>, totalMillis: Long): Triple<List<Span>, List<Span>, List<Span>> {
+    /**
+     * Valhalla roule presque à la vitesse limite : en voiture, la durée de chaque tronçon est allongée selon
+     * le type de route (ralentissements, échangeurs, traversées de villes), comme le faisait NavGPS.
+     */
+    fun carTimeFactor(roadClass: String): Double = when (roadClass) {
+        "motorway", "trunk" -> 1.10
+        "primary" -> 1.12
+        "secondary" -> 1.15
+        "tertiary" -> 1.18
+        else -> 1.25
+    }
+
+    /** Durée brute d'un tronçon (ms) à la vitesse de Valhalla. */
+    fun rawMillis(e: Edge): Double = if (e.speedKmh > 0) e.lengthM / (e.speedKmh / 3.6) * 1000 else 0.0
+
+    /** Coefficient global de durée d'un trajet en voiture (moyenne pondérée des tronçons). */
+    fun carFactor(edges: List<Edge>): Double {
+        val raw = edges.sumOf { rawMillis(it) }
+        return if (raw > 0) edges.sumOf { rawMillis(it) * carTimeFactor(it.roadClass) } / raw else 1.15
+    }
+
+    fun spans(points: List<LatLon>, cumul: DoubleArray, edges: List<Edge>, totalMillis: Long,
+              weight: (Edge) -> Double = { 1.0 }): Triple<List<Span>, List<Span>, List<Span>> {
         if (edges.isEmpty() || points.size < 2) return Triple(emptyList(), emptyList(), emptyList())
         val total = cumul.last()
         val sum = edges.sumOf { it.lengthM }.coerceAtLeast(1e-6)
         val scale = total / sum
-        val rawTimes = edges.map { e -> if (e.speedKmh > 0) e.lengthM / (e.speedKmh / 3.6) * 1000 else 0.0 }
+        val rawTimes = edges.map { e -> rawMillis(e) * weight(e) }
         val tSum = rawTimes.sum()
         val tScale = if (tSum > 0) totalMillis / tSum else 0.0
         fun idxAt(d: Double): Int {

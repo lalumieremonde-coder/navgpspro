@@ -20,9 +20,17 @@ data class RoutePoi(val kind: String, val atMeters: Double, val name: String, va
     val detail: String = "",
     /** Distance à vol d'oiseau depuis l'itinéraire (stations à proximité). */
     val offsetMeters: Double = 0.0,
-    /** Commune la plus proche (stations à proximité). */
+    /** Commune la plus proche. */
     val city: String = "",
+    /** Adresse la plus proche (« 210 Avenue Jean Chaubet, 31500 Toulouse »), si connue. */
+    val address: String = "",
 ) {
+    /** « 210 Avenue Jean Chaubet, 31500 Toulouse » ou, à défaut, la commune. */
+    val place: String get() = when {
+        address.isNotBlank() && (city.isBlank() || address.contains(city, ignoreCase = true)) -> address
+        address.isNotBlank() -> "$address ($city)"
+        else -> city
+    }
     val hasLpg get() = 'G' in services
     val hasCharging get() = 'E' in services || kind == "charging"
 }

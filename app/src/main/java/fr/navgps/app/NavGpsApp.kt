@@ -35,6 +35,8 @@ class NavGpsApp : Application() {
     /** Reprise des cartes de NavGPS (GraphHopper) déjà présentes sur le téléphone. */
     val navgpsImport by lazy { fr.navgps.app.data.NavGpsImport(this) }
     /** Réseau routier Valhalla (tuiles publiées sur GitHub). */
+    /** Régions toutes prêtes (préparées sur GitHub). */
+    val regionPacks by lazy { fr.navgps.app.data.RegionPacks(http) { fr.navgps.app.data.RoutingTiles.DEFAULT_BASE } }
     val routingTiles by lazy { fr.navgps.app.data.RoutingTiles(this, http) { fr.navgps.app.data.RoutingTiles.DEFAULT_BASE } }
     val onlineSearch by lazy { fr.navgps.app.search.OnlineSearch(http) }
     val regionBuilder by lazy { fr.navgps.app.regionbuild.RegionBuilder(this, http, regions) }

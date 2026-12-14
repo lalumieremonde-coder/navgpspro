@@ -82,6 +82,11 @@ class NavigationEngine(
      */
     var simulated = false
 
+    /** Nom de la destination dit dans l'annonce de départ. */
+    var destinationName = ""
+    /** Jusqu'à cet instant, aucune annonce ne coupe la phrase de départ (elles sont mises à la suite). */
+    private var startGuardUntil = 0L
+
     // --- Réglages ---
     /** Radars de l'itinéraire (distances depuis le départ) ; vidé après un recalcul jusqu'à la nouvelle liste. */
     var cameras: List<fr.navgps.app.routing.RoutePoi> = emptyList()
@@ -186,9 +191,15 @@ class NavigationEngine(
         val distToNext = next?.let { (it.atMeters - along).coerceAtLeast(0.0) } ?: remaining
 
         // 3) Annonces vocales
+        val emitRaw = emit
+        @Suppress("NAME_SHADOWING")
+        val emit: (NavEvent) -> Unit = { ev ->
+            if (ev is NavEvent.Speak && ev.urgent && fix.timeMillis < startGuardUntil) emitRaw(ev.copy(urgent = false)) else emitRaw(ev)
+        }
         if (!startAnnounced) {
             startAnnounced = true
-            emit(NavEvent.Speak(phrases.start(route, next, distToNext)))
+            startGuardUntil = fix.timeMillis + 12_000
+            emit(NavEvent.Speak(phrases.start(route, next, distToNext, destinationName)))
             if (nextIdx >= 0) {
                 longAnnounced += nextIdx
                 // La première consigne vient d'être dite : ne pas la répéter aussitôt
@@ -217,7 +228,8 @@ class NavigationEngine(
         val limit = if (mode == TravelMode.CAR && onRoute) route.spanAt(route.maxSpeeds, lastSegment)?.value?.toIntOrNull()?.takeIf { it in 5..150 } else null
         val kmh = (speed * 3.6).toInt()
         val tol = speedTolerance
-        val over = limit != null && tol != null && kmh > limit + tol
+        // En simulation, la vitesse est fictive (moyenne du trajet) : pas d'alerte
+        val over = !simulated && limit != null && tol != null && kmh > limit + tol
         overCount = if (over) overCount + 1 else 0
         if (overCount == 2 && fix.timeMillis - lastSpeedAlertAt > 60_000) {
             lastSpeedAlertAt = fix.timeMillis

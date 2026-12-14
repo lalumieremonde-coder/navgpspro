@@ -159,7 +159,7 @@ class JunctionTest {
         println("  zones : $saidZ, bips=$beeps")
         assertTrue(zoneSeen && beeps == 1 && saidZ.any { it.startsWith("Zone de danger") } && saidZ.none { it.startsWith("Radar") })
 
-        val eng = fr.navgps.app.navigation.NavigationEngine(r1).also { it.dangerZoneMode = false; it.cameras = info.cameras; it.simulated = true; it.speedTolerance = 5 }
+        val eng = fr.navgps.app.navigation.NavigationEngine(r1).also { it.dangerZoneMode = false; it.cameras = info.cameras; it.speedTolerance = 5 } // alerte de vitesse : vraie conduite (pas en simulation)
         val said = ArrayList<String>()
         var t = 0L
         var limitSeen: Int? = null

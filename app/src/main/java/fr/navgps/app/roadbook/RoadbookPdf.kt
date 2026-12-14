@@ -57,7 +57,7 @@ object RoadbookPdf {
             for (e in rb.tolls) row(c, e, full = false)
         }
         if (rb.stopsAndAreas.isNotEmpty()) {
-            section(c, "Étapes, aires et stations", "${rb.stopsAndAreas.size}")
+            section(c, "Stations, aires et bornes de recharge", "${rb.stopsAndAreas.size}")
             for (e in rb.stopsAndAreas) row(c, e, full = false)
         }
         if (rb.energyKnown) {
@@ -243,8 +243,10 @@ object RoadbookPdf {
         p.glyph(e.glyph, M + 15, top + 12, 26.0, 0xFFFFFFFFL, col, e.exit)
         // km et heure
         val kx = M + 50
-        p.text(kx, top + 15, "KM", 7.0, PdfFont.BOLD, GREY)
-        p.text(kx, top + 31, RoadbookBuilder.km(e.atMeters), 14.0, PdfFont.BOLD, INK)
+        // Valeur puis unité : « 115 km »
+        val kmText = RoadbookBuilder.km(e.atMeters)
+        p.text(kx, top + 31, kmText, 14.0, PdfFont.BOLD, INK)
+        p.text(kx + PdfText.width(kmText, 14.0, PdfFont.BOLD) + 2, top + 31, "km", 7.5, PdfFont.BOLD, GREY)
         p.text(kx, top + 43, e.clock, 8.5, PdfFont.REGULAR, GREY)
         // texte
         val tx = M + TEXT_X

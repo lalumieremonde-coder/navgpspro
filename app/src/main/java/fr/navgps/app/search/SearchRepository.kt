@@ -206,6 +206,29 @@ class SearchRepository {
         return best
     }
 
+    /**
+     * Adresse la plus proche d'un point (« 210 Avenue Jean Chaubet, 31500 Toulouse »), à moins de [maxMeters].
+     * Les adresses n'ont pas de catégorie : la requête profite de l'index (category, lat, lon).
+     */
+    fun nearestAddress(p: LatLon, maxMeters: Double = 150.0): String? {
+        val dLat = maxMeters / 111_320.0
+        val dLon = maxMeters / (111_320.0 * cos(Math.toRadians(p.lat)).coerceAtLeast(0.1))
+        var best: String? = null; var bestD = maxMeters
+        for (db in dbs.values) runCatching {
+            db.rawQuery(
+                """SELECT name, detail, lat, lon FROM places
+                   WHERE category IS NULL AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND kind = 'address' LIMIT 500""",
+                arrayOf("${p.lat - dLat}", "${p.lat + dLat}", "${p.lon - dLon}", "${p.lon + dLon}"),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val d = Geo.distance(p, LatLon(c.getDouble(2), c.getDouble(3)))
+                    if (d <= bestD) { bestD = d; best = listOf(c.getString(0), c.getString(1) ?: "").filter { it.isNotBlank() }.joinToString(", ") }
+                }
+            }
+        }
+        return best
+    }
+
     /** Points d'intérêt d'une catégorie autour d'une position. */
     fun nearby(category: PoiCategory, center: LatLon, radiusMeters: Double = 5_000.0, limit: Int = 50): List<Place> {
         val dLat = radiusMeters / 111_320.0
@@ -252,14 +275,8 @@ class SearchRepository {
         }.getOrDefault(1)
 
         /** Pays d'une région installée (toutes les autres régions sont françaises, outre-mer compris). */
-        fun countryOf(regionId: String): String = COUNTRIES[regionId] ?: "France"
+        fun countryOf(regionId: String): String = COUNTRIES[regionId] ?: if (regionId.startsWith("de-")) "Allemagne" else "France"
 
-        /** Doit correspondre à normalize() de tools/build_search_index.py */
-        fun normalize(s: String): String {
-            val n = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
-                .replace(Regex("\\p{M}+"), "")
-                .replace("œ", "oe").replace("æ", "ae")
-            return n.replace(Regex("[^a-z0-9]+"), " ").trim()
-        }
+        fun normalize(s: String): String = TextNormalize.normalize(s)
     }
 }

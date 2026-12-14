@@ -65,7 +65,7 @@ import fr.navgps.app.ui.theme.NavColors
 import java.time.LocalTime
 
 /** Verbe court d'une manœuvre, pour le bandeau simplifié. */
-private fun shortAction(t: ManeuverType, exit: Int): String = when (t) {
+private fun shortAction(t: ManeuverType, exit: Int, ref: String? = null): String = when (t) {
     ManeuverType.DEPART -> "Partez"
     ManeuverType.LEFT -> "Tournez à gauche"
     ManeuverType.RIGHT -> "Tournez à droite"
@@ -75,6 +75,8 @@ private fun shortAction(t: ManeuverType, exit: Int): String = when (t) {
     ManeuverType.SHARP_RIGHT -> "Tournez franchement à droite"
     ManeuverType.KEEP_LEFT -> "Restez à gauche"
     ManeuverType.KEEP_RIGHT -> "Restez à droite"
+    ManeuverType.EXIT_LEFT -> "Sortie${ref?.let { " $it" } ?: ""} à gauche"
+    ManeuverType.EXIT_RIGHT -> "Sortie${ref?.let { " $it" } ?: ""}"
     ManeuverType.UTURN -> "Faites demi-tour"
     ManeuverType.ROUNDABOUT -> if (exit > 0) "Au rond-point, ${exit}e sortie" else "Au rond-point"
     ManeuverType.LEAVE_ROUNDABOUT -> "Sortez du rond-point"
@@ -117,14 +119,16 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                     Column(Modifier.weight(1f)) {
                         Text(Format.distanceShort(nav.distanceToNextManeuver), color = Color.White,
                             fontSize = 32.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+                        // Une sortie s'affiche en grand (« Sortie 19 ») : le panneau en dessous donne la direction
                         val street = next?.streetName?.ifBlank { null }
+                            ?.takeUnless { next.type == ManeuverType.EXIT_LEFT || next.type == ManeuverType.EXIT_RIGHT }
                         Text(
-                            street ?: shortAction(next?.type ?: ManeuverType.CONTINUE, next?.exitNumber ?: 0),
+                            street ?: shortAction(next?.type ?: ManeuverType.CONTINUE, next?.exitNumber ?: 0, next?.exitRef),
                             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         if (street != null) Text(
-                            shortAction(next.type, next.exitNumber), color = Color.White.copy(alpha = 0.85f),
+                            shortAction(next.type, next.exitNumber, next.exitRef), color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyMedium, maxLines = 1,
                         )
                         // Direction du panneau (« A61 · Toulouse »), façon panneau routier
@@ -158,7 +162,7 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                 Icon(then.type.icon(), null, tint = Color.White, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    then.streetName.ifBlank { shortAction(then.type, then.exitNumber) },
+                    then.streetName.ifBlank { shortAction(then.type, then.exitNumber, then.exitRef) },
                     color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )

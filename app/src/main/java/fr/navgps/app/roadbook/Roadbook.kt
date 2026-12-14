@@ -65,7 +65,13 @@ data class Detour(
 data class NearbyAccess(val poi: fr.navgps.app.routing.RoutePoi, val path: Route?, val startAtMeters: Double)
 
 /** Étape demandée par l'utilisateur (ville seule = passage). */
-data class RoadbookStop(val name: String, val location: LatLon, val cityOnly: Boolean)
+data class RoadbookStop(val name: String, val location: LatLon, val cityOnly: Boolean,
+    /** Durée de l'arrêt (min), 0 si aucune. */
+    val pauseMinutes: Int = 0,
+    /** Ce qu'on y fait : « Plein de carburant », « Recharge », « Pause »… */
+    val purpose: String = "",
+    /** Adresse ou commune. */
+    val place: String = "")
 
 data class Roadbook(
     val title: String,
@@ -102,8 +108,13 @@ object RoadbookBuilder {
         tz: java.util.TimeZone = java.util.TimeZone.getDefault(),
     ): Roadbook {
         val cal = java.util.Calendar.getInstance(tz, FR)
+        // Arrêts choisis avant le départ : leurs pauses décalent les heures qui suivent
+        val pauses = stops.filter { it.pauseMinutes > 0 }.mapNotNull { s ->
+            Geo.project(s.location, route.points, route.cumulative)?.let { it.alongMeters to s.pauseMinutes * 60_000L }
+        }
+        fun pauseBefore(m: Double): Long = pauses.filter { it.first < m - 1 }.sumOf { it.second }
         fun clockAt(m: Double): String {
-            cal.timeInMillis = departMillis + timeAt(route, m)
+            cal.timeInMillis = departMillis + timeAt(route, m) + pauseBefore(m)
             return "%02dh%02d".format(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
         }
         val total = route.distanceMeters
@@ -117,8 +128,14 @@ object RoadbookBuilder {
             val limit = dominantLimit(route, m.atMeters, next?.atMeters ?: total)
             when (m.type) {
                 ManeuverType.ARRIVE -> entries += Entry(EntryKind.ARRIVE, Glyph.FLAG, m.atMeters.coerceAtMost(total), clockAt(total), "Arrivée : $to")
-                ManeuverType.VIA -> entries += Entry(EntryKind.STOP, Glyph.PIN, m.atMeters, clockAt(m.atMeters),
-                    "Étape : " + (nearestStop(stops, m.location)?.name ?: "point de passage"), "Arrêt prévu", limit, thenMeters = then)
+                ManeuverType.VIA -> {
+                    val s = nearestStop(stops, m.location)
+                    val detail = listOf(s?.purpose.orEmpty(), s?.place.orEmpty(),
+                        if ((s?.pauseMinutes ?: 0) > 0) "arrêt de ${fmtDuration(s!!.pauseMinutes * 60_000L)}, départ vers ${clockAt(m.atMeters + 2)}" else "")
+                        .filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Arrêt prévu" }
+                    entries += Entry(EntryKind.STOP, Glyph.PIN, m.atMeters, clockAt(m.atMeters),
+                        "Étape : " + (s?.name ?: "point de passage"), detail, limit, thenMeters = then)
+                }
                 else -> entries += Entry(
                     if (i == 0) EntryKind.DEPART else EntryKind.MANEUVER,
                     if (i == 0) Glyph.DEPART else glyphOf(m), m.atMeters, clockAt(m.atMeters),
@@ -144,30 +161,32 @@ object RoadbookBuilder {
         val tolls = ArrayList<Entry>()
         val dangers = ArrayList<Entry>()
         if (info != null) {
+            fun withPlace(d: String, p: fr.navgps.app.routing.RoutePoi) = listOf(d, p.place).filter { it.isNotBlank() }.joinToString(" · ")
             for (a in info.areas) areas += Entry(EntryKind.AREA, if (a.kind == "services") Glyph.CUP else Glyph.TREE, a.atMeters, clockAt(a.atMeters),
                 a.name.ifBlank { if (a.kind == "services") "Aire de services" else "Aire de repos" },
-                if (a.kind == "services") "Aire de services" else "Aire de repos", services = a.services)
+                withPlace(if (a.kind == "services") "Aire de services" else "Aire de repos", a), services = a.services)
             for (f in info.fuel) areas += Entry(EntryKind.FUEL, Glyph.PUMP, f.atMeters, clockAt(f.atMeters), f.name.ifBlank { "Station-service" },
-                fuelDetail(f), services = f.services.ifBlank { "F" })
+                withPlace(fuelDetail(f), f), services = f.services.ifBlank { "F" })
             for (b in info.charging) areas += Entry(EntryKind.CHARGING, Glyph.BOLT, b.atMeters, clockAt(b.atMeters), b.name.ifBlank { "Borne de recharge" },
-                b.detail.ifBlank { "Borne de recharge électrique" }, services = "E")
+                withPlace(b.detail.ifBlank { "Borne de recharge électrique" }, b), services = "E")
             for (t in info.tolls) tolls += Entry(EntryKind.TOLL, Glyph.TOLL, t.atMeters, clockAt(t.atMeters), TripFacts.tollTitle(t),
                 TripFacts.tollSubtitle(t, tollRate))
             if (info.hasPoiData) {
                 if (dangerZones) for (z in DangerZones.compute(route, info.cameras)) dangers += Entry(EntryKind.DANGER, Glyph.DANGER, z.start, clockAt(z.start),
-                    "Zone de danger · ${fmtDist(z.endInclusive - z.start)}", "du km ${km(z.start)} au km ${km(z.endInclusive)}")
+                    "Zone de danger · ${fmtDist(z.endInclusive - z.start)}", "de ${km(z.start)} km à ${km(z.endInclusive)} km")
                 else for (c in info.cameras) dangers += Entry(EntryKind.CAMERA, Glyph.CAMERA, c.atMeters, clockAt(c.atMeters),
                     c.name.toIntOrNull()?.let { "Radar · $it km/h" } ?: "Radar", "contrôle de vitesse")
             }
         }
-        // Le long des aires sur autoroute, on regroupe aire + station au même endroit
-        val merged = (entries + areas.sortedBy { it.atMeters } + tolls + dangers).sortedWith(compareBy<Entry>({ it.atMeters }, { order(it.kind) }))
+        // Stations, aires et bornes ne sont plus mêlées aux consignes : elles sont listées à la fin du carnet
+        // (seuls les arrêts choisis avant le départ deviennent des étapes de la feuille de route)
+        val merged = (entries + tolls + dangers).sortedWith(compareBy<Entry>({ it.atMeters }, { order(it.kind) }))
 
         // --- Résumé ---
         val facts = ArrayList<Fact>()
         facts += Fact("Distance", fmtDist(total), null)
         facts += Fact("Durée", fmtDuration(route.durationMillis), null)
-        facts += Fact("Arrivée prévue", clockAt(total), EntryKind.ARRIVE)
+        facts += Fact("Arrivée prévue", clockAt(total + 1), EntryKind.ARRIVE)
         TripFacts.tolls(info, tollRate)?.let { facts += Fact("Péages", it.replaceFirstChar { c -> c.uppercase() }, EntryKind.TOLL) }
         fuel?.let { facts += Fact("Carburant", it, EntryKind.FUEL) }
         TripFacts.cameras(info, route, dangerZones)?.let { facts += Fact(if (dangerZones) "Zones de danger" else "Radars", it, if (dangerZones) EntryKind.DANGER else EntryKind.CAMERA) }
@@ -178,9 +197,11 @@ object RoadbookBuilder {
             facts += Fact("Recharge électrique", if (ev == 0) "Aucune sur le trajet" else plural(ev, "point") + " sur le trajet", EntryKind.CHARGING)
         }
         if (stops.isNotEmpty()) facts += Fact("Étapes", stops.joinToString(", ") { it.name }, EntryKind.STOP)
+        if (pauses.isNotEmpty()) facts += Fact("Arrêts", fmtDuration(pauses.sumOf { it.second }), EntryKind.STOP)
 
         val notes = buildList {
-            add("Distances et heures calculées pour un départ à ${clockAt(0.0)}, sans pause : elles servent de repère.")
+            add("Distances et heures calculées pour un départ à ${clockAt(0.0)}, " +
+                (if (pauses.isEmpty()) "sans pause" else "arrêts prévus compris") + " : elles servent de repère.")
             if (tolls.isNotEmpty() || (info?.tollMeters ?: 0.0) > 500)
                 add("Prix des péages estimés à %.3f €/km (tarif moyen voiture). Le prix réel est affiché à la barrière.".format(FR, tollRate))
             if (dangerZones) add("Conformément à la loi française, les radars sont signalés par des zones de danger, sans position exacte.")
@@ -229,15 +250,15 @@ object RoadbookBuilder {
         val kind = if (isEv) EntryKind.CHARGING else EntryKind.FUEL
         val title = p.name.ifBlank { if (p.kind == "charging") "Borne de recharge" else "Station-service" }
         val info = buildList {
-            if (p.city.isNotBlank()) add(p.city)
+            if (p.place.isNotBlank()) add(p.place)
             add("à ${fmtDist(p.offsetMeters)} de la route à vol d'oiseau")
             if (p.detail.isNotBlank()) add(p.detail)
         }.joinToString(" · ")
         val path = n.path
         if (path == null || path.maneuvers.isEmpty()) {
             return Detour(kind, title, p.services, info, p.atMeters, clockAt(p.atMeters),
-                "Vers le km ${km(p.atMeters)}, la station est à ${fmtDist(p.offsetMeters)} de la route" +
-                    (if (p.city.isNotBlank()) ", à ${p.city}" else "") + ". Chemin non calculé : suivez la signalisation.",
+                "Vers ${km(p.atMeters)} km, la station est à ${fmtDist(p.offsetMeters)} de la route" +
+                    (if (p.place.isNotBlank()) ", ${p.place}" else "") + ". Chemin non calculé : suivez la signalisation.",
                 "", emptyList(), "")
         }
         // Premier point du chemin qui s'écarte de l'itinéraire de plus de 40 m
@@ -270,10 +291,10 @@ object RoadbookBuilder {
         val accessMeters = (path.distanceMeters - (mans.getOrNull(k)?.atMeters ?: 0.0)).coerceAtLeast(0.0)
         val accessMs = (path.durationMillis - timeAt(path, mans[k].atMeters)).coerceAtLeast(0L)
         val road = fr.navgps.app.routing.RouteInfoCalc.roadRefAt(route, leaveAt)
-        val leave = "Au km ${km(leaveAt)}" + (if (road.isNotEmpty()) " ($road)" else "") + ", vers ${clockAt(leaveAt)}, quittez l'itinéraire."
+        val leave = "À ${km(leaveAt)} km" + (if (road.isNotEmpty()) " ($road)" else "") + ", vers ${clockAt(leaveAt)}, quittez l'itinéraire."
         return Detour(kind, title, p.services, info, leaveAt, clockAt(leaveAt), leave,
             "Accès : ${fmtDist(accessMeters)} · ${fmtDuration(accessMs)} depuis l'itinéraire",
-            steps, "Pour reprendre la route, refaites ce chemin en sens inverse jusqu'au km ${km(leaveAt)}.")
+            steps, "Pour reprendre la route, refaites ce chemin en sens inverse jusqu'à ${km(leaveAt)} km.")
     }
 
     private fun floorIdx(c: DoubleArray, v: Double): Int {
@@ -314,6 +335,8 @@ object RoadbookBuilder {
         ManeuverType.SHARP_RIGHT -> Glyph.SHARP_RIGHT
         ManeuverType.KEEP_LEFT -> Glyph.KEEP_LEFT
         ManeuverType.KEEP_RIGHT -> Glyph.KEEP_RIGHT
+        ManeuverType.EXIT_LEFT -> Glyph.SLIGHT_LEFT
+        ManeuverType.EXIT_RIGHT -> Glyph.SLIGHT_RIGHT
         ManeuverType.UTURN -> Glyph.UTURN
         ManeuverType.ROUNDABOUT, ManeuverType.LEAVE_ROUNDABOUT -> Glyph.ROUNDABOUT
         ManeuverType.ARRIVE -> Glyph.FLAG
@@ -335,12 +358,20 @@ object RoadbookBuilder {
             ManeuverType.SHARP_RIGHT -> "Tournez franchement à droite$on"
             ManeuverType.KEEP_LEFT -> "Restez à gauche$on"
             ManeuverType.KEEP_RIGHT -> "Restez à droite$on"
+            ManeuverType.EXIT_LEFT, ManeuverType.EXIT_RIGHT -> exitText(m) + on
             ManeuverType.UTURN -> "Faites demi-tour$on"
             ManeuverType.ROUNDABOUT -> if (m.exitNumber > 0) "Au rond-point, prenez la ${ordinal(m.exitNumber)} sortie$on" else "Prenez le rond-point$on"
             ManeuverType.LEAVE_ROUNDABOUT -> "Quittez le rond-point$on"
             ManeuverType.VIA -> "Étape atteinte"
             ManeuverType.ARRIVE -> "Arrivée"
         }
+    }
+
+    /** « SORTIE 19 à droite » : bien visible dans le carnet. */
+    fun exitText(m: Maneuver): String {
+        val n = m.exitRef?.trim()?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""
+        val side = if (m.type == ManeuverType.EXIT_LEFT) " à gauche" else ""
+        return "SORTIE$n : prenez la sortie$side"
     }
 
     private fun direction(m: Maneuver): String = m.destination?.trim()?.takeIf { it.isNotEmpty() }?.let { "Direction $it" } ?: ""

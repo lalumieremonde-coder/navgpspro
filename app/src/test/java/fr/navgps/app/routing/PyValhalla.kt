@@ -128,6 +128,6 @@ object ValhallaConfigForTests {
         {"auto": {"max_distance": 5000000.0, "max_locations": 50, "max_matrix_distance": 4000000.0, "max_matrix_location_pairs": 2500},
          "pedestrian": {"max_distance": 500000.0, "max_locations": 50},
          "trace": {"max_shape": 100000, "max_distance": 5000000.0},
-         "max_alternates": 3}
+         "max_alternates": 3, "max_exclude_polygons_length": 100000}
     """.trimIndent()
 }

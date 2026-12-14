@@ -88,7 +88,17 @@ class MapUpdates(private val app: NavGpsApp) {
         try {
             val out = HashMap<String, Status>()
             val cache = HashMap<String, Result<OsmUpdates.State>>()
+            val index = runCatching { app.regionPacks.index(force = true) }.getOrNull()
             for (r in app.regions.installed.value) {
+                // Région toute prête sur GitHub : on compare avec la dernière publication
+                index?.regions?.get(r.info.id)?.takeIf { it.complete }?.let { e ->
+                    val upToDate = app.regionPacks.changed(e, r.dir, listOf("search.db", "junctions.db")).isEmpty()
+                    val behind = if (upToDate) 0 else runCatching {
+                        ChronoUnit.DAYS.between(LocalDate.parse(r.info.date.take(10)), LocalDate.parse(e.osmDate.take(10))).toInt().coerceAtLeast(1)
+                    }.getOrDefault(1)
+                    out[r.info.id] = Status(behind, e.osmDate, true)
+                    continue
+                }
                 val sources = r.info.sources.ifEmpty { app.regions.builtin.firstOrNull { it.id == r.info.id }?.sources.orEmpty() }
                 if (sources.isEmpty()) continue
                 val remote = sources.associateWith { s -> cache.getOrPut(s) { runCatching { OsmUpdates.fetchState(app.http, s) } } }

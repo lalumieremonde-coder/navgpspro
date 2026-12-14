@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -107,6 +108,10 @@ fun RegionsScreen(onBack: () -> Unit) {
     val night by app.mapUpdates.night.collectAsState()
     var updateFor by remember { mutableStateOf<List<fr.navgps.app.data.InstalledRegion>?>(null) }
     var keepOsm by remember { mutableStateOf(app.mapUpdates.keepOsm) }
+    // Régions toutes prêtes sur GitHub (index chargé une fois)
+    val ready by produceState<Map<String, fr.navgps.app.data.RegionPackEntry>>(emptyMap()) {
+        value = runCatching { app.regionPacks.index().regions.filterValues { it.complete } }.getOrDefault(emptyMap())
+    }
     // Vérification automatique, au plus une fois par jour (une petite requête par extrait OpenStreetMap)
     LaunchedEffect(installed.size) {
         if (installed.isNotEmpty() && System.currentTimeMillis() - app.mapUpdates.lastCheck > 86_400_000L) runCatching { app.mapUpdates.check() }
@@ -117,7 +122,8 @@ fun RegionsScreen(onBack: () -> Unit) {
     }
     updateFor?.let { list ->
         UpdateDialog(
-            regions = list, status = updStatus, kept = { app.mapUpdates.hasKeptData(it) }, pbfMb = { infoOf(it).pbfMb },
+            regions = list, status = updStatus, kept = { app.mapUpdates.hasKeptData(it) || it.info.id in ready }, pbfMb = { infoOf(it).pbfMb },
+            ready = list.all { it.info.id in ready },
             onDismiss = { updateFor = null },
             onNow = { roads, map ->
                 if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -138,7 +144,8 @@ fun RegionsScreen(onBack: () -> Unit) {
     }
 
     confirmFor?.let { r ->
-        val e = remember(r.id) { app.regionBuilder.estimate(r) }
+        val pack = ready[r.id]
+        val e = remember(r.id, pack) { app.regionBuilder.estimate(r, pack) }
         val resume = app.regionBuilder.hasPartialWork(r.id)
         val notEnoughSpace = e.freeMb < e.peakMb
         AlertDialog(
@@ -148,9 +155,10 @@ fun RegionsScreen(onBack: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("• Téléchargement : environ ${formatSize(e.downloadMb)}. Le Wi-Fi est conseillé.", color = NavColors.Text)
-                    Text("• Place utilisée une fois installée : environ ${formatSize(e.installedMb)}. Pendant la préparation : jusqu'à ${formatSize(e.peakMb)} (libre : ${formatSize(e.freeMb.toInt())}).",
+                    Text("• Place utilisée une fois installée : environ ${formatSize(e.installedMb)}. Pendant l'installation : jusqu'à ${formatSize(e.peakMb)} (libre : ${formatSize(e.freeMb.toInt())}).",
                         color = if (notEnoughSpace) NavColors.Danger else NavColors.Text)
-                    Text("• Le réseau routier (Valhalla) arrive tout prêt depuis GitHub ; le téléphone prépare ensuite l'index des adresses et des lieux : comptez de 10 à 40 minutes selon la région et le téléphone. Branchez-le sur le secteur.", color = NavColors.Text)
+                    if (pack != null) Text("• Carte toute prête (données OpenStreetMap du ${frDate(pack.osmDate)}) : le téléphone ne fait que la télécharger, rien à préparer.", color = NavColors.Text)
+                    else Text("• Le réseau routier (Valhalla) arrive tout prêt depuis GitHub ; le téléphone prépare ensuite l'index des adresses et des lieux : comptez de 10 à 40 minutes selon la région et le téléphone. Branchez-le sur le secteur.", color = NavColors.Text)
                     Text("• Vous pouvez quitter l'application : le travail continue en arrière-plan. En cas de coupure, il reprend là où il s'était arrêté.", color = NavColors.TextDim)
                     if (notEnoughSpace) Text("Espace de stockage insuffisant : libérez de la place avant de continuer.", color = NavColors.Danger)
                 }
@@ -368,6 +376,7 @@ private fun UpdateDialog(
     status: Map<String, fr.navgps.app.data.MapUpdates.Status>,
     kept: (fr.navgps.app.data.InstalledRegion) -> Boolean,
     pbfMb: (fr.navgps.app.data.InstalledRegion) -> Int,
+    ready: Boolean = false,
     onDismiss: () -> Unit,
     onNow: (roads: Boolean, map: Boolean) -> Unit,
     onNight: (roads: Boolean, map: Boolean) -> Unit,
@@ -382,7 +391,8 @@ private fun UpdateDialog(
         title = { Text(if (regions.size == 1) "Mettre à jour ${regions[0].info.name}" else "Mettre à jour ${regions.size} cartes") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.scrollableColumn()) {
-                Text("Toujours refaits, en quelques minutes : lieux et adresses, voies et panneaux, radars, stations (GPL, recharge), aires et péages.",
+                Text(if (ready) "Lieux et adresses, voies et panneaux, radars, stations (GPL, recharge), aires et péages : dernière version préparée chaque semaine sur GitHub, simplement téléchargée."
+                    else "Toujours refaits, en quelques minutes : lieux et adresses, voies et panneaux, radars, stations (GPL, recharge), aires et péages.",
                     color = NavColors.Text, style = MaterialTheme.typography.bodyMedium)
                 Choice(roads, { roads = it }, "Réseau routier aussi",
                     "Dernière version préparée chaque semaine sur GitHub : nouvelles routes, sens interdits, limitations. Toutes vos cartes passent ensemble à la nouvelle version (téléchargement de leur réseau routier).")
@@ -392,7 +402,7 @@ private fun UpdateDialog(
                     "Première mise à jour" + (if (regions.size > 1) " de ${notKept.size} carte${if (notKept.size > 1) "s" else ""}" else "") +
                         " : le téléphone retélécharge les données OpenStreetMap (environ ${formatSize(firstMb)}). Ensuite, il ne télécharge plus que les modifications du jour.",
                     color = NavColors.Orange, style = MaterialTheme.typography.bodySmall)
-                else Text("Seules les modifications publiées depuis la dernière mise à jour sont téléchargées (quelques Mo).",
+                else Text(if (ready) "Seuls les fichiers republiés depuis votre installation sont téléchargés." else "Seules les modifications publiées depuis la dernière mise à jour sont téléchargées (quelques Mo).",
                     color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
                 Text("« Cette nuit » : à partir de 2 h, si le téléphone est branché et en Wi-Fi ; une carte après l'autre.",
                     color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)

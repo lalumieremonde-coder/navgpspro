@@ -32,12 +32,12 @@ object LaneLogic {
         ManeuverType.SHARP_LEFT -> listOf(listOf("sharp_left"), listOf("left"))
         ManeuverType.LEFT -> listOf(listOf("left"), listOf("sharp_left", "slight_left"))
         ManeuverType.SLIGHT_LEFT -> listOf(listOf("slight_left"), listOf("left"), listOf("merge_to_left"))
-        ManeuverType.KEEP_LEFT -> listOf(listOf("slight_left", "merge_to_left"), listOf("left"))
+        ManeuverType.KEEP_LEFT, ManeuverType.EXIT_LEFT -> listOf(listOf("slight_left", "merge_to_left"), listOf("left"))
         ManeuverType.UTURN -> listOf(listOf("reverse"), listOf("left"))
         ManeuverType.SHARP_RIGHT -> listOf(listOf("sharp_right"), listOf("right"))
         ManeuverType.RIGHT -> listOf(listOf("right"), listOf("sharp_right", "slight_right"))
         ManeuverType.SLIGHT_RIGHT -> listOf(listOf("slight_right"), listOf("right"), listOf("merge_to_right"))
-        ManeuverType.KEEP_RIGHT -> listOf(listOf("slight_right", "merge_to_right"), listOf("right"))
+        ManeuverType.KEEP_RIGHT, ManeuverType.EXIT_RIGHT -> listOf(listOf("slight_right", "merge_to_right"), listOf("right"))
         ManeuverType.CONTINUE -> listOf(listOf("through"))
         else -> emptyList()
     }
@@ -55,9 +55,9 @@ object LaneLogic {
             if (idx.isNotEmpty()) { active = idx; break }
         }
         // Bifurcation (« restez à gauche/droite ») sans flèche spécifique : les voies « tout droit » du bon côté
-        if (active == null && (t == ManeuverType.KEEP_LEFT || t == ManeuverType.KEEP_RIGHT || t == ManeuverType.SLIGHT_LEFT || t == ManeuverType.SLIGHT_RIGHT)) {
+        if (active == null && (t == ManeuverType.KEEP_LEFT || t == ManeuverType.KEEP_RIGHT || t == ManeuverType.EXIT_LEFT || t == ManeuverType.EXIT_RIGHT || t == ManeuverType.SLIGHT_LEFT || t == ManeuverType.SLIGHT_RIGHT)) {
             val through = lanes.indices.filter { "through" in lanes[it] }
-            val other = lanes.indices.filter { i -> lanes[i].any { it in (if (t == ManeuverType.KEEP_LEFT || t == ManeuverType.SLIGHT_LEFT) RIGHTS else LEFTS) } }
+            val other = lanes.indices.filter { i -> lanes[i].any { it in (if (t == ManeuverType.KEEP_LEFT || t == ManeuverType.EXIT_LEFT || t == ManeuverType.SLIGHT_LEFT) RIGHTS else LEFTS) } }
             if (through.isNotEmpty() && other.isNotEmpty()) active = through.toSet()
         }
         val a = active ?: return null

@@ -88,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -484,6 +485,9 @@ fun RoutePreviewSheet(
                 Column(Modifier.weight(1f)) {
                     Text("Vers", style = MaterialTheme.typography.labelSmall, color = NavColors.TextDim)
                     Text(state.selected?.name ?: "", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val addr = state.selectedAddress ?: state.selected?.let { p -> listOf(p.name, p.detail).filter { it.isNotBlank() }.joinToString(", ") }
+                    val rest = addr?.removePrefix((state.selected?.name ?: "") + ", ")
+                    if (rest != null && rest != state.selected?.name) Text(rest, style = MaterialTheme.typography.bodySmall, color = NavColors.TextDim, maxLines = 3)
                 }
                 IconButton(onClick = onToggleCollapse) {
                     Icon(Icons.Filled.KeyboardArrowDown, "Replier pour voir la carte", tint = NavColors.Cyan, modifier = Modifier.size(32.dp))
@@ -622,7 +626,7 @@ fun NoRegionState(onOpenRegions: () -> Unit, onOpenSettings: () -> Unit) {
                     val ctx = androidx.compose.ui.platform.LocalContext.current
                     val imp = (ctx.applicationContext as fr.navgps.app.NavGpsApp).navgpsImport
                     androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { imp.refresh() } }
-                    val fromNavGps = imp.available.let { f -> androidx.compose.runtime.produceState(f.value, f) { f.collect { value = it } } }.value.orEmpty()
+                    val fromNavGps = imp.available.collectAsState().value.orEmpty()
                     if (fromNavGps.isNotEmpty()) Text(
                         "NavGPS est installé avec ${fromNavGps.size} carte${if (fromNavGps.size > 1) "s" else ""} : vous pourrez les reprendre sans les retélécharger.",
                         color = NavColors.Orange, style = MaterialTheme.typography.bodyMedium,

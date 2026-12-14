@@ -11,6 +11,8 @@ enum class TravelMode(val profile: String, val label: String) {
 enum class ManeuverType {
     DEPART, CONTINUE, SLIGHT_LEFT, LEFT, SHARP_LEFT, SLIGHT_RIGHT, RIGHT, SHARP_RIGHT,
     KEEP_LEFT, KEEP_RIGHT, UTURN, ROUNDABOUT, LEAVE_ROUNDABOUT, ARRIVE, VIA,
+    /** Sortie d'autoroute ou de voie rapide (à gauche / à droite). */
+    EXIT_LEFT, EXIT_RIGHT,
 }
 
 data class Maneuver(
@@ -28,6 +30,8 @@ data class Maneuver(
     val lanes: List<Lane>? = null,
     /** direction indiquée sur le panneau (« A61 · Toulouse »), si connue */
     val destination: String? = null,
+    /** numéro de la sortie sur le panneau (« 19 »), si connu */
+    val exitRef: String? = null,
 )
 
 data class Route(

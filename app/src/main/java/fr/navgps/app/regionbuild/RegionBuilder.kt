@@ -38,6 +38,8 @@ class RegionBuilder(
 
     /** Réseau routier Valhalla (tuiles GitHub). */
     private val tiles get() = (context.applicationContext as fr.navgps.app.NavGpsApp).routingTiles
+    /** Régions toutes prêtes (GitHub). */
+    private val packs get() = (context.applicationContext as fr.navgps.app.NavGpsApp).regionPacks
 
     private val workRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "regions-work")
 
@@ -51,7 +53,14 @@ class RegionBuilder(
         val heapMb: Int, val memoryRisk: Boolean,
     )
 
-    fun estimate(r: RegionInfo): Estimate {
+    fun estimate(r: RegionInfo, pack: fr.navgps.app.data.RegionPackEntry? = null): Estimate {
+        val dir0 = context.getExternalFilesDir(null) ?: context.filesDir
+        if (pack != null) {
+            val dl = (pack.files.values.sumOf { it.download } / 1_000_000).toInt()
+            val inst = (pack.files.values.sumOf { it.bytes } / 1_000_000).toInt() + r.pbfMb / 2 // + réseau routier
+            val freeMb = StatFs(dir0.path).availableBytes / 1_000_000
+            return Estimate(dl + r.pbfMb / 3, inst, inst + dl / 2, freeMb, 0, false)
+        }
         val pbf = r.pbfMb.coerceAtLeast(5)
         val ban = r.ban.size * 25
         val tiles = (pbf * 1.5).toInt()
@@ -69,6 +78,8 @@ class RegionBuilder(
     // ---------- Construction ----------
     suspend fun build(r: RegionInfo, progress: Progress) {
         require(r.sources.isNotEmpty()) { "Région sans source de données" }
+        // Région toute prête sur GitHub : simple téléchargement, rien à calculer sur le téléphone
+        packs.entryFor(r.id)?.let { entry -> installFromPacks(r, entry, progress); return }
         val work = workDir(r.id).apply { mkdirs() }
         val pkg = File(work, "pkg").apply { mkdirs() }
         fun done(step: String) = File(work, "$step.done").exists()
@@ -197,6 +208,86 @@ class RegionBuilder(
         work.deleteRecursively()
     }
 
+    /** Installation d'une région toute prête : fond de carte, lieux, carrefours, relief, puis réseau routier. */
+    private suspend fun installFromPacks(r: RegionInfo, entry: fr.navgps.app.data.RegionPackEntry, progress: Progress) {
+        val work = workDir(r.id).apply { mkdirs() }
+        val pkg = File(work, "pkg").apply { mkdirs() }
+        val names = fr.navgps.app.data.RegionPacks.ALL.filter { it in entry.files }
+        val sizes = names.associateWith { entry.files.getValue(it).download.coerceAtLeast(1).toFloat() }
+        val graphWeight = 0.15f * sizes.values.sum()
+        val total = sizes.values.sum() + graphWeight
+        var base = 0f
+        val labels = mapOf("map.pmtiles" to "Téléchargement de la carte", "search.db" to "Téléchargement des adresses et des lieux",
+            "junctions.db" to "Téléchargement des panneaux, stations et péages", "terrain.pmtiles" to "Téléchargement du relief")
+        for (n in names) {
+            val w = sizes.getValue(n) / total
+            val start = base
+            if (!File(work, "$n.done").exists()) {
+                packs.fetch(entry, n, pkg, File(work, "dl")) { f -> progress.update(labels[n] ?: n, start + w * f) }
+                File(work, "$n.done").writeText("1")
+            }
+            base += w
+        }
+        val pGraph = base
+        if (!File(work, "graph.done").exists()) {
+            runCatching { tiles.installRegion(r.id) { _, f -> progress.update("Téléchargement du réseau routier", pGraph + graphWeight / total * f) } }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException || e is InterruptedException) throw e
+                    File(work, "routing-error.txt").writeText(e.message ?: "erreur")
+                }
+            File(work, "graph.done").writeText("1")
+        }
+        progress.update("Installation", 0.99f)
+        packs.writeHashes(pkg, names.associateWith { entry.files.getValue(it).sha256 })
+        File(work, "dl").deleteRecursively()
+        regions.installDir(pkg, r.copy(bbox = entry.bbox, date = entry.osmDate, tileSchema = "protomaps", url = ""))
+        work.deleteRecursively()
+    }
+
+    /**
+     * Mise à jour d'une région toute prête : seuls les fichiers republiés depuis l'installation sont téléchargés
+     * (le fond de carte seulement si [UpdateOptions.map] ou s'il a changé de version et qu'on le demande).
+     */
+    private suspend fun updateFromPacks(r: RegionInfo, inst: fr.navgps.app.data.InstalledRegion, entry: fr.navgps.app.data.RegionPackEntry,
+                                        opt: UpdateOptions, progress: Progress): UpdateResult {
+        val wanted = buildList {
+            add("search.db"); add("junctions.db")
+            if (opt.map || !inst.dir.resolve("map.pmtiles").exists()) add("map.pmtiles")
+            if (opt.map || !inst.terrain.exists()) add("terrain.pmtiles")
+        }
+        val todo = packs.changed(entry, inst.dir, wanted)
+        if (todo.isEmpty() && !opt.roads) return UpdateResult(true, null, -1, inst.info.date)
+        val work = File(workDir(r.id).path + "-maj").apply { mkdirs() }
+        val pkg = File(work, "pkg").apply { mkdirs() }
+        val sizes = todo.associateWith { entry.files.getValue(it).download.coerceAtLeast(1).toFloat() }
+        val total = sizes.values.sum().coerceAtLeast(1f) * (if (opt.roads) 1.3f else 1f)
+        var base = 0f
+        for (n in todo) {
+            val w = sizes.getValue(n) / total
+            val start = base
+            if (!File(work, "$n.done").exists()) {
+                packs.fetch(entry, n, pkg, File(work, "dl")) { f -> progress.update("Mise à jour : $n", start + w * f) }
+                File(work, "$n.done").writeText("1")
+            }
+            base += w
+        }
+        if (opt.roads && !File(work, "graph.done").exists()) {
+            val start = base
+            if (tiles.hasRouting(r.id)) tiles.updateAll { _, f -> progress.update("Mise à jour du réseau routier", start + (1 - start) * f) }
+            else tiles.installRegion(r.id) { _, f -> progress.update("Téléchargement du réseau routier", start + (1 - start) * f) }
+            File(work, "graph.done").writeText("1")
+        }
+        progress.update("Installation", 0.99f)
+        val hashes = packs.installedHashes(inst.dir) + todo.associateWith { entry.files.getValue(it).sha256 }
+        packs.writeHashes(pkg, hashes)
+        File(work, "dl").deleteRecursively()
+        // Les données OpenStreetMap gardées pour les « mises à jour rapides » ne servent plus
+        File(inst.dir, "osm").deleteRecursively()
+        regions.replaceFiles(r.id, pkg, inst.info.copy(date = entry.osmDate, bbox = entry.bbox.ifEmpty { inst.info.bbox }))
+        work.deleteRecursively()
+        return UpdateResult(false, null, -1, entry.osmDate)
+    }
+
     /** Date des données : celle de l'état Geofabrik (la plus ancienne des extraits), sinon aujourd'hui. */
     private fun dataDate(states: Map<String, OsmUpdates.State>): String =
         states.values.map { it.date }.filter { it.length == 10 }.minOrNull() ?: LocalDate.now().toString()
@@ -239,6 +330,7 @@ class RegionBuilder(
     suspend fun update(r: RegionInfo, opt: UpdateOptions, progress: Progress): UpdateResult {
         require(r.sources.isNotEmpty()) { "Région sans source de données" }
         val inst = regions.installed.value.firstOrNull { it.info.id == r.id } ?: error("Région non installée")
+        packs.entryFor(r.id)?.let { entry -> return updateFromPacks(r, inst, entry, opt, progress) }
         val work = File(workDir(r.id).path + "-maj").apply { mkdirs() }
         val pkg = File(work, "pkg").apply { mkdirs() }
         fun done(step: String) = File(work, "$step.done").exists()

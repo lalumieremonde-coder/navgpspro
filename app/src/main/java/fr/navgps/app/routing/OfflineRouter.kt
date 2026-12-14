@@ -123,19 +123,24 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
     private class Raw(val route: Route, val edges: LongArray)
 
     /** Calcul dans un jeu de tuiles : itinéraire (et variantes), puis attributs des routes et données de carrefours. */
-    private fun compute(ds: String, locs: List<VLocation>, mode: TravelMode, mainRoads: Boolean, alternates: Int, announceVia: Boolean): List<Raw> {
+    private fun compute(ds: String, locs: List<VLocation>, mode: TravelMode, mainRoads: Boolean, alternates: Int, announceVia: Boolean,
+                        exclude: List<List<LatLon>> = emptyList()): List<Raw> {
         val useMain = mainRoads && mode == TravelMode.CAR
-        val rsp = call(ds) { it.route(ValhallaJson.routeRequest(locs, mode, useMain, alternates)) }
+        val rsp = call(ds) { it.route(ValhallaJson.routeRequest(locs, mode, useMain, alternates, exclude)) }
         val trips = ValhallaJson.parseRoute(rsp, announceVia)
         if (trips.isEmpty()) throw ValhallaError(442, "No path could be found for input")
         return trips.map { t ->
             val cumul = Geo.cumulative(t.points)
             val edges = runCatching { ValhallaJson.parseEdges(call(ds) { it.traceAttributes(ValhallaJson.traceRequest(t.points, mode, useMain)) }) }
                 .getOrDefault(emptyList())
-            val (rc, ms, tm) = ValhallaJson.spans(t.points, cumul, edges, t.durationMillis)
+            // Durées réalistes en voiture (Valhalla roule presque à la vitesse limite)
+            val car = mode == TravelMode.CAR
+            val duration = if (car) (t.durationMillis * (if (edges.isNotEmpty()) ValhallaJson.carFactor(edges) else 1.15)).toLong() else t.durationMillis
+            val (rc, ms, tm) = ValhallaJson.spans(t.points, cumul, edges, duration,
+                weight = if (car) { e -> ValhallaJson.carTimeFactor(e.roadClass) } else { _ -> 1.0 })
             val regionId = regionsAlong(t.points, cumul, ds)
             val enriched = junctionsFor(regionId)?.let { j -> runCatching { JunctionEnricher.enrich(t.points, cumul, t.maneuvers, j) }.getOrNull() } ?: t.maneuvers
-            Raw(Route(mode, t.points, cumul, t.distanceMeters, t.durationMillis, enriched, regionId,
+            Raw(Route(mode, t.points, cumul, t.distanceMeters, duration, enriched, regionId,
                 roadClasses = rc, maxSpeeds = ms, times = tm, mainRoads = useMain), edges.map { it.id }.toLongArray())
         }
     }
@@ -225,6 +230,14 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
             cands += first.getOrThrow()
             if (alternatives > 0 && mode == TravelMode.CAR) {
                 runCatching { compute(ds, listOf(VLocation(from), VLocation(to)), mode, !mainRoads, 0, false) }.getOrNull()?.firstOrNull()?.let { cands += it }
+                // Valhalla ne propose souvent aucune variante : on en fabrique en interdisant une partie du meilleur trajet
+                val best = cands.first().route
+                for ((a, b) in listOf(0.3 to 0.7, 0.12 to 0.45, 0.55 to 0.88)) {
+                    if (distinct(cands).size >= alternatives + 1) break
+                    val blocks = blockers(best, a, b).takeIf { it.isNotEmpty() } ?: continue
+                    runCatching { compute(ds, listOf(VLocation(from), VLocation(to)), mode, mainRoads, 0, false, blocks) }
+                        .getOrNull()?.firstOrNull()?.let { cands += it }
+                }
             }
         }
         val kept = distinct(cands).take(alternatives + 1)
@@ -239,6 +252,29 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
                 else -> "Autre itinéraire"
             })
         }, null)
+    }
+
+    /**
+     * Petits carrés (≈ 250 m) posés sur le meilleur trajet entre les fractions [a] et [b] de sa longueur,
+     * à au moins 2 km du départ et de l'arrivée : Valhalla doit passer ailleurs.
+     */
+    private fun blockers(r: Route, a: Double, b: Double): List<List<LatLon>> {
+        val total = r.cumulative.lastOrNull() ?: return emptyList()
+        if (total < 8_000) return emptyList()
+        val from = maxOf(total * a, 2_000.0); val to = minOf(total * b, total - 2_000.0)
+        if (to <= from) return emptyList()
+        val step = maxOf(1_500.0, (to - from) / 12)
+        val out = ArrayList<List<LatLon>>()
+        var d = from
+        while (d <= to && out.size < 14) {
+            val p = Geo.pointAt(r.points, r.cumulative, d)
+            val dLat = 125.0 / 111_320.0
+            val dLon = 125.0 / (111_320.0 * kotlin.math.cos(Math.toRadians(p.lat)).coerceAtLeast(0.2))
+            out += listOf(LatLon(p.lat - dLat, p.lon - dLon), LatLon(p.lat - dLat, p.lon + dLon), LatLon(p.lat + dLat, p.lon + dLon),
+                LatLon(p.lat + dLat, p.lon - dLon), LatLon(p.lat - dLat, p.lon - dLon))
+            d += step
+        }
+        return out
     }
 
     /** Garde l'ordre, écarte les itinéraires trop proches d'un précédent ou bien plus longs que le meilleur. */

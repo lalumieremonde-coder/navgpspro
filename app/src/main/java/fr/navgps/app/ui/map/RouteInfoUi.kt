@@ -93,7 +93,7 @@ fun RouteInfoDialog(
                 }
                 if (info.tolls.isNotEmpty()) {
                     item { Head("Péages (${info.tolls.size})") }
-                    info.tolls.forEach { t -> item { TollRow(t, tollRate, "km %.0f".format(t.atMeters / 1000)) } }
+                    info.tolls.forEach { t -> item { TollRow(t, tollRate, "%.0f km".format(t.atMeters / 1000)) } }
                     item {
                         Text("Prix estimés au tarif moyen de %.3f €/km (voiture, modifiable dans Réglages). Le prix réel dépend de la société d'autoroute."
                             .format(java.util.Locale.FRANCE, tollRate), color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
@@ -188,7 +188,7 @@ fun RouteInfoDialog(
                                     Spacer(Modifier.width(10.dp))
                                     Text("Zone de danger · ${Format.distanceShort(z.endInclusive - z.start)}", color = NavColors.Text,
                                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                    Text("km %.0f à %.0f".format(z.start / 1000, z.endInclusive / 1000), color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
+                                    Text("de %.0f à %.0f km".format(z.start / 1000, z.endInclusive / 1000), color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -290,12 +290,14 @@ private fun PoiRow(icon: ImageVector, tint: Color, p: RoutePoi, title: String, s
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = NavColors.Text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = NavColors.TextDim, style = MaterialTheme.typography.labelMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Localité (et adresse) de la station, de l'aire ou de la borne
+            val sub = listOf(subtitle, p.place).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            if (sub.isNotBlank()) Text(sub, color = NavColors.TextDim, style = MaterialTheme.typography.labelMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         EnergyBadges(p, small = true)
         Spacer(Modifier.width(6.dp))
-        Text("km ${"%.0f".format(p.atMeters / 1000)}", color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
+        Text("${"%.0f".format(p.atMeters / 1000)} km", color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -305,7 +307,7 @@ private fun NearbyRow(n: RoutePoi) {
     val title = n.name.ifBlank { if (n.kind == "charging") "Borne de recharge" else "Station-service" }
     val sub = buildString {
         append("à ").append(Format.distanceShort(n.offsetMeters)).append(" de la route")
-        if (n.city.isNotBlank()) append(", ").append(n.city)
+        if (n.place.isNotBlank()) append(", ").append(n.place)
         if (n.detail.isNotBlank()) append(" · ").append(n.detail)
     }
     PoiRow(if (n.kind == "charging") Icons.Filled.EvStation else Icons.Filled.LocalGasStation,

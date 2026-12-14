@@ -49,6 +49,7 @@ class ValhallaAndroid(tilesDir: File) : ValhallaEngine {
                 sl.optJSONObject("pedestrian")?.apply { put("max_distance", 500_000.0); put("max_locations", 50) }
                 sl.optJSONObject("trace")?.apply { put("max_shape", 100_000); put("max_distance", 5_000_000.0) }
                 sl.put("max_alternates", 3)
+                sl.put("max_exclude_polygons_length", 100_000)
             }
             return o.toString()
         }

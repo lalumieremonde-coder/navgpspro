@@ -45,6 +45,12 @@ data class SimState(val factor: Float = 1f, val paused: Boolean = false, val alo
     val elapsedMs: Long get() = (along / avgSpeedMps * 1000).toLong()
 }
 
+/** Arrêt choisi avant le départ : durée prévue (min), but (« Plein », « Recharge », « Pause »), adresse. */
+data class StopExtra(val pauseMinutes: Int, val purpose: String, val place: String)
+
+/** Choix fait dans la fenêtre « Arrêts sur le trajet ». */
+data class StopChoice(val poi: fr.navgps.app.routing.RoutePoi, val pauseMinutes: Int, val purpose: String, val defaultName: String)
+
 data class MapUiState(
     val screen: Screen = Screen.BROWSE,
     val location: LatLon? = null,
@@ -55,6 +61,8 @@ data class MapUiState(
     val results: List<Place> = emptyList(),
     val nearbyCategory: PoiCategory? = null,
     val selected: Place? = null,
+    /** Adresse complète de la destination (rue, code postal, commune, pays). */
+    val selectedAddress: String? = null,
     val mode: TravelMode = TravelMode.CAR,
     val routes: Map<TravelMode, Route> = emptyMap(),
     val routing: Boolean = false,
@@ -93,6 +101,14 @@ data class MapUiState(
     val fuelQuote: fr.navgps.app.data.FuelQuote? = null,
     /** Étapes entre le départ et la destination, dans l'ordre. */
     val stops: List<Place> = emptyList(),
+    /** Arrêts choisis avant le départ (station, borne, aire) : durée et but, par position. */
+    val stopExtras: Map<LatLon, StopExtra> = emptyMap(),
+    /** Question « voulez-vous vous arrêter ? » affichée (valeur = simulation). */
+    val stopAsk: Boolean? = null,
+    /** Question déjà posée pour ce trajet. */
+    val stopsAsked: Boolean = false,
+    /** Départ à lancer dès que l'itinéraire avec les arrêts choisis est calculé (valeur = simulation). */
+    val pendingStart: Boolean? = null,
     /** Recherche en cours pour ajouter une étape. */
     val pickingStop: Boolean = false,
     /** Carnet de route : génération en cours, puis fichier produit (ou erreur). */
@@ -442,7 +458,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         g.places.addHistory(p)
         // Nouvelle destination après un trajet : le départ de l'ancien trajet est oublié (retour à « Ma position »).
         // Un départ choisi juste avant (« Partir d'ici ») est gardé.
-        _state.update { it.copy(screen = Screen.PLACE, selected = p, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(),
+        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false,
             origin = if (it.hasTrip) null else it.origin, originWarning = if (it.hasTrip) null else it.originWarning,
             carOptions = emptyList(), optionInfos = emptyList(), routeInfos = emptyMap(), previewCollapsed = false) }
         checkCoverage(p, origin = false)
@@ -450,6 +466,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Vérifie qu'une carte installée couvre le lieu ; sinon, avertissement avec la carte à télécharger. */
     private fun checkCoverage(p: Place, origin: Boolean) {
+        if (!origin) viewModelScope.launch(Dispatchers.IO) {
+            val addr = runCatching { fullAddress(p) }.getOrNull()
+            _state.update { if (it.selected?.location == p.location) it.copy(selectedAddress = addr) else it }
+        }
         viewModelScope.launch(Dispatchers.Default) {
             val msg = runCatching { g.coverage.missingMessage(p.location, if (origin) "Le départ" else "Ce lieu") }.getOrNull()
             _state.update {
@@ -534,7 +554,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     val rb = fr.navgps.app.roadbook.RoadbookBuilder.build(
                         route, info, here, to,
                         nearby = nearbyAccess(route, info),
-                        stops = s.stops.map { fr.navgps.app.roadbook.RoadbookStop(it.name, it.location, it.kind == PlaceKind.CITY) },
+                        stops = s.stops.map { p -> val x = s.stopExtras[p.location]
+                            fr.navgps.app.roadbook.RoadbookStop(p.name, p.location, p.kind == PlaceKind.CITY, x?.pauseMinutes ?: 0, x?.purpose.orEmpty(), x?.place ?: p.detail) },
                         tollRate = set.tollRatePerKm.toDouble(), dangerZones = set.dangerZones,
                         fuel = fuelSummary(route, set.vehicle, s.fuelQuote),
                     )
@@ -564,7 +585,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeStop(i: Int) {
-        _state.update { it.copy(stops = it.stops.filterIndexed { k, _ -> k != i }) }
+        _state.update { it.copy(stops = it.stops.filterIndexed { k, _ -> k != i }, stopExtras = it.stopExtras - (it.stops.getOrNull(i)?.location ?: LatLon(0.0, 0.0))) }
         computeRoutes(keepMode = true)
     }
 
@@ -659,7 +680,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.withTimeoutOrNull(ROUTE_TIMEOUT_MS) { d.await() }
                     ?: RouteResult.Failure("Le calcul de l'itinéraire a pris trop de temps (plus d'une minute). Réessayez.")
             }
+            // Arrêts prévus (plein, recharge, pause) : leur durée s'ajoute au trajet en voiture
+            val pauseMs = _state.value.stopExtras.values.sumOf { it.pauseMinutes } * 60_000L
             val ok = results.mapNotNull { (m, r) -> (r as? RouteResult.Success)?.let { m to it.route } }.toMap()
+                .mapValues { (m, r) -> if (m == TravelMode.CAR && pauseMs > 0) r.copy(durationMillis = r.durationMillis + pauseMs) else r }
             var err = (results[_state.value.mode] as? RouteResult.Failure)?.message
             if (ok.isEmpty() && err?.contains("trop de temps") != true) withContext(Dispatchers.Default) { crossRegionMessage(from, to) }?.let { err = it }
             _state.update { it.copy(routes = ok, routing = false, routeError = if (ok.isEmpty()) err ?: "Itinéraire introuvable" else null,
@@ -667,6 +691,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 carOptions = emptyList(), optionInfos = emptyList(), loadingOptions = ok.containsKey(TravelMode.CAR)) }
             ok.forEach { (m, r) -> computeInfo(m, r) }
             if (ok.containsKey(TravelMode.CAR)) loadFuelQuote(from)
+            // Départ demandé avec des arrêts : on part dès que l'itinéraire qui les dessert est prêt
+            _state.value.pendingStart?.let { sim ->
+                _state.update { it.copy(pendingStart = null) }
+                if (ok.containsKey(TravelMode.CAR)) { _state.update { it.copy(mode = TravelMode.CAR) }; startNavigation(sim); return@launch }
+            }
             val first = ok[TravelMode.CAR] ?: return@launch
             // Puis, sans faire attendre, les autres itinéraires voiture à proposer (comme Maps)
             val optsJob = viewModelScope.async(Dispatchers.Default) {
@@ -752,8 +781,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val ids = fr.navgps.app.routing.MultiRegionPlanner.regionsOf(route.regionId)
         val regs = ids.map { id -> g.regions.installed.value.firstOrNull { r -> r.info.id == id } }
         val hasPoi = regs.isNotEmpty() && regs.all { reg -> reg != null && fr.navgps.app.routing.JunctionDb.versionOf(reg.junctionsDb) >= 2 }
-        return fr.navgps.app.routing.RouteInfoCalc.compute(route, g.router.junctionsFor(route.regionId)?.takeIf { hasPoi }, hasPoi,
+        val info = fr.navgps.app.routing.RouteInfoCalc.compute(route, g.router.junctionsFor(route.regionId)?.takeIf { hasPoi }, hasPoi,
             cityNear = { p -> g.search.nearestCity(p) })
+        // Localité et adresse des stations, aires et bornes (Infos du trajet, choix des arrêts, carnet de route)
+        val cache = HashMap<LatLon, fr.navgps.app.routing.RoutePoi>()
+        fun placed(p: fr.navgps.app.routing.RoutePoi) = cache.getOrPut(p.location) {
+            p.copy(city = p.city.ifBlank { runCatching { g.search.nearestCity(p.location) }.getOrNull().orEmpty() },
+                address = p.address.ifBlank { runCatching { g.search.nearestAddress(p.location, 150.0) }.getOrNull().orEmpty() })
+        }
+        return info.copy(fuel = info.fuel.map(::placed), areas = info.areas.map(::placed), charging = info.charging.map(::placed),
+            nearbyLpg = info.nearbyLpg.map(::placed), nearbyCharging = info.nearbyCharging.map(::placed))
     }
 
     /** Infos du trajet (types de routes, radars, stations, aires), calculées en arrière-plan. */
@@ -796,6 +833,58 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setMode(m: TravelMode) = _state.update { it.copy(mode = m) }
 
+    /** Adresse complète d'un lieu : « 2 Rue Hermès, 31520 Ramonville-Saint-Agne, France ». */
+    fun fullAddress(p: Place): String {
+        val region = runCatching { g.coverage.builtinAt(p.location).firstOrNull() }.getOrNull()
+        val country = region?.let { fr.navgps.app.search.SearchRepository.countryOf(it.id) }
+        val near = if (p.kind == fr.navgps.app.search.PlaceKind.POI) runCatching { g.search.nearestAddress(p.location, 120.0) }.getOrNull() else null
+        return fr.navgps.app.search.Addresses.full(p, country, near)
+    }
+
+    /** Destination dite au départ : « 2 rue Hermès à Ramonville-Saint-Agne », « Toulouse ». */
+    private fun destinationSpoken(p: fr.navgps.app.search.Place?): String {
+        p ?: return ""
+        val city = fr.navgps.app.search.Addresses.cityOf(p)
+        return if (city != null && !p.name.contains(city, ignoreCase = true)) "${p.name} à $city" else p.name
+    }
+
+    /**
+     * Bouton Démarrer / Simuler : en voiture, sur un trajet de plus de 30 km avec stations, bornes ou aires,
+     * on demande d'abord si l'on veut s'arrêter (une fois par trajet).
+     */
+    fun requestStart(simulate: Boolean) {
+        val s = _state.value
+        val route = s.route
+        val info = route?.let { s.routeInfos[it.mode] }
+        val worth = route != null && route.mode == TravelMode.CAR && route.distanceMeters > 30_000 && info != null && info.hasPoiData &&
+            (info.fuel.isNotEmpty() || info.areas.isNotEmpty() || info.chargingOnRoute.isNotEmpty() || info.nearbyCharging.isNotEmpty())
+        if (!worth || s.stopsAsked) { startNavigation(simulate); return }
+        _state.update { it.copy(stopAsk = simulate) }
+    }
+
+    /** « Pas d'arrêt » : départ immédiat. */
+    fun skipStops() {
+        val sim = _state.value.stopAsk ?: false
+        _state.update { it.copy(stopAsk = null, stopsAsked = true) }
+        startNavigation(sim)
+    }
+
+    fun dismissStops() = _state.update { it.copy(stopAsk = null) }
+
+    /** Arrêts choisis : ils deviennent des étapes du trajet, qui est recalculé, puis la navigation démarre. */
+    fun applyStops(chosen: List<StopChoice>) {
+        val sim = _state.value.stopAsk ?: false
+        if (chosen.isEmpty()) { skipStops(); return }
+        val places = chosen.map { c -> Place(c.poi.name.ifBlank { c.defaultName }, c.poi.place, PlaceKind.POI, null, c.poi.location) }
+        _state.update { s ->
+            // Ordre du trajet : les étapes déjà choisies gardent leur place, les arrêts sont rangés par distance
+            s.copy(stops = (s.stops + places).sortedBy { p -> s.route?.let { r -> Geo.project(p.location, r.points, r.cumulative)?.alongMeters } ?: 0.0 },
+                stopExtras = s.stopExtras + chosen.associate { it.poi.location to StopExtra(it.pauseMinutes, it.purpose, it.poi.place) },
+                stopAsk = null, stopsAsked = true, pendingStart = sim)
+        }
+        computeRoutes(keepMode = true)
+    }
+
     fun startNavigation(simulate: Boolean = false) {
         val route = _state.value.route ?: return
         if (route.points.size < 2 || route.distanceMeters < 1.0) {
@@ -805,12 +894,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         simJob?.cancel(); simJob = null
         engine = NavigationEngine(route, phrases).also {
             it.simulated = simulate
+            it.destinationName = destinationSpoken(_state.value.selected)
             applyEngineSettings(it)
             it.cameras = _state.value.routeInfos[route.mode]?.cameras.orEmpty()
         }
         trip = TripTracker(simulate)
         val avg = (route.distanceMeters / (route.durationMillis / 1000.0).coerceAtLeast(1.0)).coerceIn(1.0, 45.0)
-        _state.update { it.copy(screen = Screen.NAVIGATION, simulating = simulate, arrived = false, nav = null, following = true,
+        _state.update { it.copy(screen = Screen.NAVIGATION, simulating = simulate, arrived = false, nav = null, following = true, speedKmh = 0,
             tripSummary = null, offRoute = null, rerouting = false,
             sim = it.sim.copy(paused = false, along = 0.0, avgSpeedMps = avg, factor = settings.value.simFactor.coerceIn(1f, 20f)), navStartMs = System.currentTimeMillis()) }
         if (simulate) startSimulation()
@@ -832,13 +922,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         g.voice.stop()
         _state.update { it.copy(screen = if (it.routes.isNotEmpty()) Screen.ROUTE_PREVIEW else Screen.BROWSE, nav = null,
             simulating = false, arrived = false, following = true, tripSummary = sum, offRoute = null, rerouting = false,
+            speedKmh = if (wasSim) 0 else it.speedKmh,
             location = if (wasSim) currentPosition() ?: it.location else it.location) }
     }
 
     /** Abandonne complètement l'itinéraire (départ et destination effacés). */
     fun clearTrip() {
         stopNavigation()
-        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList()) }
+        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null) }
     }
 
     fun setFollowing(f: Boolean) = _state.update { it.copy(following = f) }
