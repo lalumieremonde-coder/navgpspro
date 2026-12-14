@@ -63,6 +63,7 @@ import fr.navgps.app.core.LatLon
 @Composable
 fun MapScreen(
     onOpenSettings: () -> Unit,
+    onOpenRides: () -> Unit = {},
     onOpenRegions: () -> Unit,
     vm: MapViewModel = viewModel(),
 ) {
@@ -231,7 +232,22 @@ fun MapScreen(
         ) {
             AnimatedVisibility(state.screen == Screen.BROWSE || state.screen == Screen.PLACE, enter = fadeIn(), exit = fadeOut()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SearchPill(onClick = vm::openSearch, onSettings = onOpenSettings)
+                    SearchPill(onClick = vm::openSearch, onSettings = onOpenSettings, onRides = onOpenRides)
+                    // Sortie à vélo en cours : rappel discret, touche = voir la sortie
+                    val live by fr.navgps.app.ride.RideRecorderService.live.collectAsState()
+                    live?.let { lr ->
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(NavColors.Night.copy(alpha = 0.92f))
+                                .border(1.dp, NavColors.Success, RoundedCornerShape(50)).clickable(onClick = onOpenRides)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(NavColors.Danger))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sortie vélo enregistrée · %.1f km".format(java.util.Locale.FRANCE, lr.distanceM / 1000), color = NavColors.Text,
+                                style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
                     CategoryChips(onPick = vm::searchNearby)
                     // Départ choisi (« Définir comme point de départ ») : rappel, et croix pour revenir au GPS
                     // Trajet gardé en mémoire : on peut rouvrir le panneau « Démarrer »

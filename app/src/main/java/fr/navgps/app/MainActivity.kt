@@ -26,10 +26,12 @@ import fr.navgps.app.ui.theme.NavGpsTheme
 
 class MainActivity : ComponentActivity() {
     private var openRegions by androidx.compose.runtime.mutableStateOf(false)
+    private var openRides by androidx.compose.runtime.mutableStateOf(false)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(fr.navgps.app.data.MapUpdates.EXTRA_REGIONS, false)) openRegions = true
+        if (intent.getBooleanExtra(EXTRA_OPEN_RIDES, false)) openRides = true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +42,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         openRegions = intent?.getBooleanExtra(fr.navgps.app.data.MapUpdates.EXTRA_REGIONS, false) == true
+        openRides = intent?.getBooleanExtra(EXTRA_OPEN_RIDES, false) == true
         (application as NavGpsApp).mapUpdates.resumePendingIfReady()
         setContent {
             NavGpsTheme {
@@ -77,17 +80,27 @@ class MainActivity : ComponentActivity() {
                             MapScreen(
                                 onOpenSettings = { nav.navigate("settings") },
                                 onOpenRegions = { nav.navigate("regions") },
+                                onOpenRides = { nav.navigate("rides") },
                             )
                         }
                         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
                         composable("regions") { RegionsScreen(onBack = { nav.popBackStack() }) }
+                        composable("rides") { fr.navgps.app.ui.rides.RidesScreen(onBack = { nav.popBackStack() }, onOpen = { id -> nav.navigate("ride/$id") }) }
+                        composable("ride/{id}") { e -> fr.navgps.app.ui.rides.RideDetailScreen(e.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() }) }
                     }
                     // Notification « mise à jour des cartes » : ouvrir directement les cartes hors ligne
                     androidx.compose.runtime.LaunchedEffect(openRegions) {
                         if (openRegions) { openRegions = false; nav.navigate("regions") }
                     }
+                    androidx.compose.runtime.LaunchedEffect(openRides) {
+                        if (openRides) { openRides = false; nav.navigate("rides") { launchSingleTop = true } }
+                    }
                 }
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_RIDES = "open_rides"
     }
 }

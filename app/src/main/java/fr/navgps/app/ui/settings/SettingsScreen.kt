@@ -179,6 +179,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ToggleRow("Éviter les fortes montées", b.avoidHills, "Préfère un détour plus plat quand il existe.") { v ->
                         scope.launch { app.settings.setBike(b.copy(avoidHills = v)) }
                     }
+                    ToggleRow("Enregistrer les trajets guidés à vélo", s.autoRecordBike, "Pour l'analyse de performance (Mes sorties à vélo).") { v ->
+                        scope.launch { app.settings.setAutoRecordBike(v) }
+                    }
+                }
+            }
+            item {
+                Section("Cycliste et vélo (analyse des sorties)") {
+                    Text("Ces valeurs servent à calculer la puissance et les calories de vos sorties.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                    fr.navgps.app.ui.rides.BikeSetupEditor(s.bikeSetup) { v -> scope.launch { app.settings.setBikeSetup(v) } }
                 }
             }
             // --- Itinéraires et navigation ---

@@ -52,6 +52,10 @@ data class AppSettings(
     val tollRatePerKm: Float = 0.11f,
     // --- Vélo ---
     val bike: fr.navgps.app.routing.BikeOptions = fr.navgps.app.routing.BikeOptions(),
+    /** Cycliste et vélo pour l'analyse des sorties (puissance, calories). */
+    val bikeSetup: fr.navgps.app.ride.BikeSetup = fr.navgps.app.ride.BikeSetup(),
+    /** Enregistrer automatiquement les trajets guidés à vélo. */
+    val autoRecordBike: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -81,6 +85,8 @@ class SettingsRepository(private val context: Context) {
         val bikeSpeed = androidx.datastore.preferences.core.intPreferencesKey("bike_speed")
         val bikeType = stringPreferencesKey("bike_type")
         val bikeHills = booleanPreferencesKey("bike_avoid_hills")
+        val bikeSetup = stringPreferencesKey("bike_setup")
+        val autoRecord = booleanPreferencesKey("auto_record_bike")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -114,6 +120,8 @@ class SettingsRepository(private val context: Context) {
             type = this[K.bikeType]?.let { runCatching { fr.navgps.app.routing.BikeType.valueOf(it) }.getOrNull() } ?: fr.navgps.app.routing.BikeType.HYBRID,
             avoidHills = this[K.bikeHills] ?: false,
         ),
+        bikeSetup = fr.navgps.app.ride.BikeSetup.decode(this[K.bikeSetup]),
+        autoRecordBike = this[K.autoRecord] ?: true,
     )
 
     suspend fun setCarIcon(v: CarIcon) = context.dataStore.edit { it[K.car] = v.name }
@@ -142,5 +150,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setBike(v: fr.navgps.app.routing.BikeOptions) = context.dataStore.edit {
         it[K.bikeSpeed] = v.speedKmh.coerceIn(5, 45); it[K.bikeType] = v.type.name; it[K.bikeHills] = v.avoidHills
     }
+    suspend fun setBikeSetup(v: fr.navgps.app.ride.BikeSetup) = context.dataStore.edit { it[K.bikeSetup] = v.encode() }
+    suspend fun setAutoRecordBike(v: Boolean) = context.dataStore.edit { it[K.autoRecord] = v }
     suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
 }

@@ -119,7 +119,7 @@ import fr.navgps.app.ui.theme.NavColors
 // ---------------- Barre de recherche ----------------
 
 @Composable
-fun SearchPill(onClick: () -> Unit, onSettings: () -> Unit) {
+fun SearchPill(onClick: () -> Unit, onSettings: () -> Unit, onRides: () -> Unit = {}) {
     GlassPanel(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(28.dp), padding = 6.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -131,6 +131,7 @@ fun SearchPill(onClick: () -> Unit, onSettings: () -> Unit) {
                 Text("Où allons-nous ?", style = MaterialTheme.typography.titleMedium, color = NavColors.Text)
                 Text("Adresse, lieu, ville…", style = MaterialTheme.typography.bodyMedium, color = NavColors.TextDim)
             }
+            IconButton(onClick = onRides) { Icon(Icons.AutoMirrored.Filled.DirectionsBike, "Mes sorties à vélo", tint = NavColors.Success) }
             IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Réglages", tint = NavColors.Sky) }
         }
     }

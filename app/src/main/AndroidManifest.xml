@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Mises à jour des cartes la nuit : réveil à heure fixe, relancé après un redémarrage -->
@@ -57,6 +58,10 @@
             android:name=".regionbuild.RegionBuildService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".ride.RideRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
         <receiver
             android:name=".data.NightUpdateReceiver"
             android:exported="false">

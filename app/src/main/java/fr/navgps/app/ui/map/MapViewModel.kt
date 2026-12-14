@@ -961,6 +961,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             it.cameras = _state.value.routeInfos[route.mode]?.cameras.orEmpty()
         }
         trip = TripTracker(simulate)
+        // Trajet guidé à vélo : enregistré pour l'analyse de performance (Mes sorties à vélo)
+        if (!simulate && route.mode == TravelMode.BIKE && settings.value.autoRecordBike && fr.navgps.app.ride.RideRecorderService.live.value == null) {
+            runCatching { fr.navgps.app.ride.RideRecorderService.start(getApplication(), settings.value.bikeSetup, "Vers ${_state.value.selected?.name.orEmpty()}") }
+                .onSuccess { autoRide = true }
+        }
         val avg = (route.distanceMeters / (route.driveMillis / 1000.0).coerceAtLeast(1.0)).coerceIn(1.0, 45.0)
         _state.update { it.copy(screen = Screen.NAVIGATION, simulating = simulate, arrived = false, nav = null, following = true, speedKmh = 0,
             tripSummary = null, offRoute = null, rerouting = false,
@@ -972,7 +977,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * Arrête la navigation ou la simulation SANS oublier le départ ni la destination :
      * on revient à l'aperçu de l'itinéraire, d'où l'on peut relancer la simulation ou démarrer.
      */
+    /** La sortie vélo en cours a été lancée par le guidage : elle s'arrête avec lui. */
+    private var autoRide = false
+
     fun stopNavigation() {
+        if (autoRide) { autoRide = false; fr.navgps.app.ride.RideRecorderService.stop(getApplication()) }
         // Résumé du trajet (sauf trajet à peine commencé) ; à l'arrivée, il est déjà prêt
         // (à l'arrivée, le résumé a déjà été montré sur l'écran d'arrivée)
         val sum = if (_state.value.arrived) null else summary(arrived = false)?.takeIf { it.distanceMeters > 200 }
