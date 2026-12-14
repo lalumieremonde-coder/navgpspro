@@ -15,6 +15,11 @@ enum class ManeuverType {
     EXIT_LEFT, EXIT_RIGHT,
 }
 
+/** Un arrêt prévu sur le trajet : où (m depuis le départ), combien de temps, pourquoi. */
+@kotlinx.serialization.Serializable
+data class RoutePause(val atMeters: Double, val millis: Long, val purpose: String = "")
+
+@kotlinx.serialization.Serializable
 data class Maneuver(
     val type: ManeuverType,
     /** nom de la voie à emprunter (peut être vide) */
@@ -34,6 +39,7 @@ data class Maneuver(
     val exitRef: String? = null,
 )
 
+@kotlinx.serialization.Serializable
 data class Route(
     val mode: TravelMode,
     val points: List<LatLon>,
@@ -52,7 +58,14 @@ data class Route(
     val mainRoads: Boolean = false,
     /** Nom de la variante quand plusieurs itinéraires sont proposés : « Le plus rapide », « Grands axes »… */
     val label: String = "",
+    /** Arrêts prévus (plein, recharge, pause) : leur durée est comprise dans [durationMillis]. */
+    val pauses: List<RoutePause> = emptyList(),
 ) {
+    /** Durée totale des arrêts prévus. */
+    val pauseMillis: Long get() = pauses.sumOf { it.millis }
+    /** Durée de conduite seule (sans les arrêts). */
+    val driveMillis: Long get() = durationMillis - pauseMillis
+
     /** Valeur du tronçon contenant le point d'indice [idx]. */
     fun spanAt(spans: List<Span>, idx: Int): Span? {
         var lo = 0; var hi = spans.size - 1
@@ -69,6 +82,7 @@ data class Route(
 }
 
 /** Tronçon d'itinéraire [first, last] (indices de points) portant une valeur. */
+@kotlinx.serialization.Serializable
 data class Span(val first: Int, val last: Int, val value: String)
 
 sealed class RouteResult {

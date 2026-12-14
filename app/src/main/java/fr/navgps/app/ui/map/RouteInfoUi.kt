@@ -76,9 +76,20 @@ fun RouteInfoDialog(
                     Row {
                         Stat("Distance", Format.distanceShort(info.distanceMeters), Modifier.weight(1f))
                         Stat("Durée", Format.durationShort(info.durationMillis), Modifier.weight(1f))
-                        Stat("Moyenne", "%d km/h".format((info.distanceMeters / (info.durationMillis / 1000.0).coerceAtLeast(1.0) * 3.6).toInt()), Modifier.weight(1f))
+                        Stat("Moyenne", "%d km/h".format((info.distanceMeters / (info.driveMillis / 1000.0).coerceAtLeast(1.0) * 3.6).toInt()), Modifier.weight(1f))
                     }
+                    if (info.pauseMillis > 0) Text("Dont ${Format.durationShort(info.pauseMillis)} d'arrêts prévus · conduite ${Format.durationShort(info.driveMillis)}",
+                        color = NavColors.Amber, style = MaterialTheme.typography.labelMedium)
                     if (mainRoads) Text("Calculé par les grands axes (réglage)", color = NavColors.Cyan, style = MaterialTheme.typography.labelMedium)
+                }
+                if (info.pauses.isNotEmpty()) {
+                    item { Head("Arrêts prévus (${info.pauses.size})") }
+                    info.pauses.forEach { p -> item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.purpose.ifBlank { "Arrêt" }, color = NavColors.Text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text("%.0f km · %s".format(p.atMeters / 1000, Format.durationShort(p.millis)), color = NavColors.Amber, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } }
                 }
                 item {
                     val t = info.tollMeters
@@ -430,7 +441,7 @@ fun upcomingStops(route: fr.navgps.app.routing.Route?, info: RouteInfo?, along: 
 /** Temps de parcours depuis le départ jusqu'à [meters] (durées des tronçons de l'itinéraire). */
 fun timeAt(route: fr.navgps.app.routing.Route, meters: Double): Long {
     val c = route.cumulative
-    if (route.times.isEmpty() || c.isEmpty()) return (route.durationMillis * (meters / route.distanceMeters.coerceAtLeast(1.0))).toLong()
+    if (route.times.isEmpty() || c.isEmpty()) return (route.driveMillis * (meters / route.distanceMeters.coerceAtLeast(1.0))).toLong()
     var t = 0L
     for (s in route.times) {
         val a = c[s.first.coerceIn(0, c.size - 1)]; val b = c[s.last.coerceIn(0, c.size - 1)]

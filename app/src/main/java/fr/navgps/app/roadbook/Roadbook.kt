@@ -186,6 +186,7 @@ object RoadbookBuilder {
         val facts = ArrayList<Fact>()
         facts += Fact("Distance", fmtDist(total), null)
         facts += Fact("Durée", fmtDuration(route.durationMillis), null)
+        if (route.pauseMillis > 0) facts += Fact("Arrêts prévus", "${fmtDuration(route.pauseMillis)} (${route.pauses.size} arrêt${if (route.pauses.size > 1) "s" else ""}) · conduite ${fmtDuration(route.driveMillis)}", EntryKind.STOP)
         facts += Fact("Arrivée prévue", clockAt(total + 1), EntryKind.ARRIVE)
         TripFacts.tolls(info, tollRate)?.let { facts += Fact("Péages", it.replaceFirstChar { c -> c.uppercase() }, EntryKind.TOLL) }
         fuel?.let { facts += Fact("Carburant", it, EntryKind.FUEL) }
@@ -394,7 +395,7 @@ object RoadbookBuilder {
     /** Temps de parcours depuis le départ jusqu'à [meters]. */
     fun timeAt(route: Route, meters: Double): Long {
         val c = route.cumulative
-        if (route.times.isEmpty() || c.isEmpty()) return (route.durationMillis * (meters / route.distanceMeters.coerceAtLeast(1.0))).toLong()
+        if (route.times.isEmpty() || c.isEmpty()) return (route.driveMillis * (meters / route.distanceMeters.coerceAtLeast(1.0))).toLong()
         var t = 0L
         for (s in route.times) {
             val a = c[s.first.coerceIn(0, c.size - 1)]; val b = c[s.last.coerceIn(0, c.size - 1)]

@@ -51,10 +51,18 @@ data class Favorite(
     val mode: String? = null,
     val label: String = "",
     val savedAt: Long = System.currentTimeMillis(),
+    /** Étapes du trajet complet (dans l'ordre). */
+    val stops: List<SavedPlace> = emptyList(),
+    /** Arrêts prévus (station, borne, aire) : durée et but. */
+    val stopExtras: List<SavedStopExtra> = emptyList(),
 ) {
     val title get() = label.ifBlank { place.name }
     val travelMode get() = mode?.let { runCatching { TravelMode.valueOf(it) }.getOrNull() }
 }
+
+/** Durée et but d'un arrêt enregistré avec un trajet favori. */
+@Serializable
+data class SavedStopExtra(val lat: Double, val lon: Double, val pauseMinutes: Int, val purpose: String = "", val place: String = "")
 
 @Serializable
 data class PlacesData(
@@ -135,7 +143,12 @@ class PlacesStore(context: Context) {
         d.copy(categories = cats, favorites = d.favorites + f)
     }
     fun updateFavorite(f: Favorite) = edit { d -> d.copy(favorites = d.favorites.map { if (it.id == f.id) f else it }) }
-    fun removeFavorite(id: String) = edit { d -> d.copy(favorites = d.favorites.filterNot { it.id == id }) }
+    fun removeFavorite(id: String) {
+        edit { d -> d.copy(favorites = d.favorites.filterNot { it.id == id }) }
+        TripCache.delete(dir, id)
+    }
+
+    private val dir = context.filesDir
     fun isFavorite(p: Place): Boolean { val s = SavedPlace.of(p); return _data.value.favorites.any { it.place.samePlace(s) } }
 
     companion object {

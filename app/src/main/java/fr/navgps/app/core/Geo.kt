@@ -6,6 +6,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Point géographique simple (WGS84). */
+@kotlinx.serialization.Serializable
 data class LatLon(val lat: Double, val lon: Double)
 
 /** Résultat de la projection d'un point sur une polyligne. */

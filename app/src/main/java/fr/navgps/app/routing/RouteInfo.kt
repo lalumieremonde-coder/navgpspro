@@ -4,15 +4,18 @@ import fr.navgps.app.core.Geo
 import fr.navgps.app.core.LatLon
 
 /** Part de l'itinéraire sur un type de route. */
+@kotlinx.serialization.Serializable
 data class RoadShare(val label: String, val meters: Double, val millis: Long, val color: Long)
 
 /** Barrière de péage : [tollMetersBefore] = km à péage parcourus depuis la barrière précédente (ou l'entrée). */
+@kotlinx.serialization.Serializable
 data class TollStop(val atMeters: Double, val name: String, val location: LatLon, val road: String, val city: String,
                     val tollMetersBefore: Double) {
     fun cost(ratePerKm: Double) = tollMetersBefore / 1000 * ratePerKm
 }
 
 /** Radar, station ou aire situé le long de l'itinéraire. */
+@kotlinx.serialization.Serializable
 data class RoutePoi(val kind: String, val atMeters: Double, val name: String, val location: LatLon,
     /** Services : F carburant, G GPL, E recharge électrique, R restauration, T toilettes, P pique-nique. */
     val services: String = "",
@@ -35,6 +38,7 @@ data class RoutePoi(val kind: String, val atMeters: Double, val name: String, va
     val hasCharging get() = 'E' in services || kind == "charging"
 }
 
+@kotlinx.serialization.Serializable
 data class RouteInfo(
     val distanceMeters: Double,
     val durationMillis: Long,
@@ -57,7 +61,11 @@ data class RouteInfo(
     val nearbyCharging: List<RoutePoi> = emptyList(),
     /** false : la carte ne connaît pas encore le GPL et les bornes (à compléter). */
     val hasEnergyData: Boolean = false,
+    /** Arrêts prévus (plein, recharge, pause), comptés dans [durationMillis]. */
+    val pauses: List<RoutePause> = emptyList(),
 ) {
+    val pauseMillis: Long get() = pauses.sumOf { it.millis }
+    val driveMillis: Long get() = durationMillis - pauseMillis
     /** Stations GPL sur le trajet. */
     val lpgOnRoute: List<RoutePoi> get() = fuel.filter { it.hasLpg } + areas.filter { it.hasLpg }
     /** Recharges sur le trajet : stations équipées, aires équipées et bornes seules. */
@@ -109,7 +117,7 @@ object RouteInfoCalc {
             val k = cat(s.value)
             val d = c[s.last.coerceIn(0, c.size - 1)] - c[s.first.coerceIn(0, c.size - 1)]
             meters[k] = (meters[k] ?: 0.0) + d
-            millis[k] = (millis[k] ?: 0L) + (route.durationMillis * d / route.distanceMeters.coerceAtLeast(1.0)).toLong()
+            millis[k] = (millis[k] ?: 0L) + (route.driveMillis * d / route.distanceMeters.coerceAtLeast(1.0)).toLong()
         }
         val shares = ORDER.filter { (meters[it] ?: 0.0) > 1.0 }.map { RoadShare(it.label, meters[it]!!, millis[it] ?: 0L, it.color) }
         val tollData = lookup?.takeIf { it.dataVersion >= 3 }
@@ -136,6 +144,7 @@ object RouteInfoCalc {
             nearbyLpg = nearby.filter { it.hasLpg },
             nearbyCharging = nearby.filter { it.hasCharging },
             hasEnergyData = energyData != null,
+            pauses = route.pauses,
         )
     }
 

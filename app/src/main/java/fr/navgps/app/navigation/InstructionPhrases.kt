@@ -18,7 +18,8 @@ class InstructionPhrases {
         val duration = Format.durationSpoken(route.durationMillis)
         val dest = destination.trim().takeIf { it.isNotEmpty() }?.let { " vers ${SpeechText.expandAbbreviations(it)}" } ?: ""
         val eta = Format.clockSpoken(nowMillis + route.durationMillis)
-        val base = "C'est parti$dest. Trajet de $total, environ $duration, arrivée prévue vers $eta."
+        val stops = if (route.pauseMillis > 0) ", dont ${Format.durationSpoken(route.pauseMillis)} d'arrêts" else ""
+        val base = "C'est parti$dest. Trajet de $total, environ $duration$stops, arrivée prévue vers $eta."
         val first = next?.let { " ${capitalize(inDistance(it, dist))}" } ?: ""
         return base + first
     }

@@ -153,7 +153,7 @@ object FuelModel {
                 if (accM >= 2_000) flush()
             }
             flush()
-        } else add(route.distanceMeters, route.durationMillis, null)
+        } else add(route.distanceMeters, route.driveMillis, null)
         val order = listOf("Ville", "Route", "Voie rapide", "Autoroute")
         return FuelUse(total, vehicle.energy.unit, order.mapNotNull { k -> by[k]?.let { k to it } }, vehicle.isEstimated)
     }

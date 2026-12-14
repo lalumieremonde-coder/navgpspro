@@ -183,7 +183,9 @@ class NavigationEngine(
         val along = if (onRoute) lastAlong else p.alongMeters
         val total = route.distanceMeters.coerceAtLeast(cumul.lastOrNull() ?: 0.0)
         val remaining = (cumul.last() - along).coerceAtLeast(0.0)
-        val remainingMillis = if (total > 0) (route.durationMillis * (remaining / total)).toLong() else 0L
+        val driveLeft = if (total > 0) (route.driveMillis * (remaining / total)).toLong() else 0L
+        // Arrêts prévus pas encore faits (plein, recharge, pause) : ils comptent dans le temps restant et l'heure d'arrivée
+        val remainingMillis = driveLeft + route.pauses.filter { it.atMeters > along - 100 }.sumOf { it.millis }
 
         val nextIdx = route.maneuvers.indexOfFirst { it.atMeters > along + 2 && it.type != ManeuverType.DEPART }
         val next = route.maneuvers.getOrNull(nextIdx)
@@ -219,7 +221,7 @@ class NavigationEngine(
             val prev = route.maneuvers.getOrNull(nextIdx - 1)
             if (longStretchVoice && distToNext > longMin && nextIdx !in longAnnounced && (prev == null || along - prev.atMeters > 30)) {
                 longAnnounced += nextIdx
-                val millis = if (remaining > 0) (remainingMillis * (distToNext / remaining)).toLong() else 0L
+                val millis = if (remaining > 0) (driveLeft * (distToNext / remaining)).toLong() else 0L
                 emit(NavEvent.Speak(phrases.longStretch(prev?.streetName ?: "", next, distToNext, millis)))
             } else announce(nextIdx, next, then, distToNext, speed, emit)
         }

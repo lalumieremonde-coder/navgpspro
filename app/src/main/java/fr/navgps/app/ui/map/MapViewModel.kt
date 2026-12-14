@@ -109,6 +109,10 @@ data class MapUiState(
     val stopsAsked: Boolean = false,
     /** Départ à lancer dès que l'itinéraire avec les arrêts choisis est calculé (valeur = simulation). */
     val pendingStart: Boolean? = null,
+    /** Trajet favori affiché (ses itinéraires sont mémorisés avec lui). */
+    val favoriteId: String? = null,
+    /** Point de départ réel du dernier calcul. */
+    val routeStart: LatLon? = null,
     /** Recherche en cours pour ajouter une étape. */
     val pickingStop: Boolean = false,
     /** Carnet de route : génération en cours, puis fichier produit (ou erreur). */
@@ -392,7 +396,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun applyRoute(eng: NavigationEngine, r: Route) {
+    private fun applyRoute(eng: NavigationEngine, r0: Route) {
+        // Nouvel itinéraire en route : seuls les arrêts pas encore faits gardent leur durée
+        val keep = remainingStops(eng.route, eng.alongMeters).map { it.location }.toSet()
+        val r = withPauses(r0) { it in keep }
         eng.replaceRoute(r)
         _state.update { it.copy(routes = it.routes + (it.mode to r), rerouting = false,
             sim = if (it.simulating) it.sim.copy(along = 0.0) else it.sim) }
@@ -458,7 +465,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         g.places.addHistory(p)
         // Nouvelle destination après un trajet : le départ de l'ancien trajet est oublié (retour à « Ma position »).
         // Un départ choisi juste avant (« Partir d'ici ») est gardé.
-        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false,
+        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, favoriteId = null,
             origin = if (it.hasTrip) null else it.origin, originWarning = if (it.hasTrip) null else it.originWarning,
             carOptions = emptyList(), optionInfos = emptyList(), routeInfos = emptyMap(), previewCollapsed = false) }
         checkCoverage(p, origin = false)
@@ -495,21 +502,57 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.pickingStop) { addStopPlace(dest); return }
         if (!f.fullTrip) { selectPlace(dest); return }
         val origin = f.origin?.toPlace(here)
-        _state.update { it.copy(origin = origin, selected = dest, mode = f.travelMode ?: it.mode, query = "", results = emptyList(),
-            nearbyCategory = null, routes = emptyMap(), placeWarning = null, originWarning = null) }
+        val stops = f.stops.map { it.toPlace(here) }
+        val extras = f.stopExtras.associate { LatLon(it.lat, it.lon) to StopExtra(it.pauseMinutes, it.purpose, it.place) }
+        _state.update { it.copy(origin = origin, selected = dest, selectedAddress = null, mode = f.travelMode ?: it.mode, query = "", results = emptyList(),
+            nearbyCategory = null, routes = emptyMap(), placeWarning = null, originWarning = null,
+            stops = stops, stopExtras = extras, stopsAsked = extras.isNotEmpty(), favoriteId = f.id) }
         checkCoverage(dest, origin = false)
         origin?.let { checkCoverage(it, origin = true) }
+        // Itinéraires mémorisés avec le favori : rien à recalculer si l'on part du même endroit
+        val start = origin?.location ?: currentPosition()
+        val cached = fr.navgps.app.data.TripCache.load(getApplication<android.app.Application>().filesDir, f.id)
+        if (cached != null && start != null && Geo.distance(cached.start, start) < 500) {
+            val modes = cached.routes.mapNotNull { (k, r) -> runCatching { TravelMode.valueOf(k) }.getOrNull()?.let { it to r } }.toMap()
+            val infos = cached.routeInfos.mapNotNull { (k, r) -> runCatching { TravelMode.valueOf(k) }.getOrNull()?.let { it to r } }.toMap()
+            // La voiture de l'itinéraire principal doit être la même instance que l'option choisie (comparaison par identité)
+            val car = modes[TravelMode.CAR]
+            val opts = cached.carOptions.map { o -> if (car != null && o.points == car.points && o.label == car.label) car else o }
+            _state.update { it.copy(screen = Screen.ROUTE_PREVIEW, routing = false, routeError = null, previewCollapsed = false,
+                mode = f.travelMode?.takeIf { m -> m in modes } ?: modes.keys.firstOrNull() ?: it.mode,
+                routes = modes, routeInfos = infos, carOptions = opts, optionInfos = cached.optionInfos, loadingOptions = false,
+                routeStart = cached.start, routingNote = null) }
+            if (modes.containsKey(TravelMode.CAR)) loadFuelQuote(start)
+            return
+        }
         computeRoutes(keepMode = f.travelMode != null)
+    }
+
+    /** Mémorise les itinéraires du trajet favori affiché (appelé quand un calcul ou des infos arrivent). */
+    private fun persistFavoriteTrip(idOverride: String? = null) {
+        val s = _state.value
+        val id = idOverride ?: s.favoriteId ?: return
+        val start = s.routeStart ?: return
+        if (s.routes.isEmpty() || s.routing) return
+        val trip = fr.navgps.app.data.CachedTrip(start = start,
+            routes = s.routes.mapKeys { it.key.name }, routeInfos = s.routeInfos.mapKeys { it.key.name },
+            carOptions = s.carOptions, optionInfos = s.optionInfos)
+        val dir = getApplication<android.app.Application>().filesDir
+        viewModelScope.launch(Dispatchers.IO) { fr.navgps.app.data.TripCache.save(dir, id, trip) }
     }
 
     fun saveFavorite(label: String, category: String, fullTrip: Boolean) {
         val s = _state.value
         val p = s.selected ?: return
-        g.places.addFavorite(fr.navgps.app.data.Favorite(
+        val fav = fr.navgps.app.data.Favorite(
             category = category, place = fr.navgps.app.data.SavedPlace.of(p), fullTrip = fullTrip,
             origin = if (fullTrip) s.origin?.let { fr.navgps.app.data.SavedPlace.of(it) } else null,
             mode = if (fullTrip) s.mode.name else null, label = label,
-        ))
+            stops = if (fullTrip) s.stops.map { fr.navgps.app.data.SavedPlace.of(it) } else emptyList(),
+            stopExtras = if (fullTrip) s.stopExtras.map { (k, v) -> fr.navgps.app.data.SavedStopExtra(k.lat, k.lon, v.pauseMinutes, v.purpose, v.place) } else emptyList(),
+        )
+        g.places.addFavorite(fav)
+        if (fullTrip) { _state.update { it.copy(favoriteId = fav.id) }; persistFavoriteTrip(fav.id) }
     }
 
     fun isFavorite(p: Place) = g.places.isFavorite(p)
@@ -533,7 +576,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** Définit le départ (null = ma position) puis recalcule l'itinéraire si une destination est choisie. */
     fun setOrigin(p: Place?) {
         if (p != null) { g.places.addHistory(p); checkCoverage(p, origin = true) }
-        _state.update { it.copy(origin = p, originWarning = null, pickingOrigin = false, query = "", results = emptyList(), nearbyCategory = null,
+        _state.update { it.copy(origin = p, favoriteId = null, originWarning = null, pickingOrigin = false, query = "", results = emptyList(), nearbyCategory = null,
             screen = if (it.selected != null) Screen.PLACE else Screen.BROWSE) }
         if (_state.value.selected != null) computeRoutes(keepMode = true)
     }
@@ -579,20 +622,20 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun addStopPlace(p: Place) {
         g.places.addHistory(p)
-        _state.update { it.copy(stops = it.stops + p, pickingStop = false, query = "", results = emptyList(), nearbyCategory = null, screen = Screen.PLACE) }
+        _state.update { it.copy(stops = it.stops + p, favoriteId = null, pickingStop = false, query = "", results = emptyList(), nearbyCategory = null, screen = Screen.PLACE) }
         checkCoverage(p, origin = false)
         computeRoutes(keepMode = true)
     }
 
     fun removeStop(i: Int) {
-        _state.update { it.copy(stops = it.stops.filterIndexed { k, _ -> k != i }, stopExtras = it.stopExtras - (it.stops.getOrNull(i)?.location ?: LatLon(0.0, 0.0))) }
+        _state.update { it.copy(stops = it.stops.filterIndexed { k, _ -> k != i }, favoriteId = null, stopExtras = it.stopExtras - (it.stops.getOrNull(i)?.location ?: LatLon(0.0, 0.0))) }
         computeRoutes(keepMode = true)
     }
 
     /** Monter une étape d'un cran (réordonner). */
     fun moveStopUp(i: Int) {
         if (i <= 0) return
-        _state.update { s -> s.copy(stops = s.stops.toMutableList().also { l -> val x = l.removeAt(i); l.add(i - 1, x) }) }
+        _state.update { s -> s.copy(favoriteId = null, stops = s.stops.toMutableList().also { l -> val x = l.removeAt(i); l.add(i - 1, x) }) }
         computeRoutes(keepMode = true)
     }
 
@@ -603,6 +646,21 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Étapes pas encore passées (projetées plus loin que [along] sur l'itinéraire en cours). */
+    /**
+     * Ajoute à un itinéraire voiture la durée des arrêts prévus (plein, recharge, pause) qu'il dessert,
+     * placés à leur distance depuis le départ : infos du trajet, carnet de route et heure d'arrivée en tiennent compte.
+     */
+    private fun withPauses(r: Route, keep: (LatLon) -> Boolean = { true }): Route {
+        if (r.mode != TravelMode.CAR) return r
+        val drive = r.driveMillis
+        val pauses = _state.value.stopExtras.filter { (loc, x) -> x.pauseMinutes > 0 && keep(loc) }.mapNotNull { (loc, x) ->
+            val pr = Geo.project(loc, r.points, r.cumulative) ?: return@mapNotNull null
+            if (pr.offsetMeters > 5_000) null else fr.navgps.app.routing.RoutePause(pr.alongMeters, x.pauseMinutes * 60_000L, x.purpose)
+        }.sortedBy { it.atMeters }
+        if (pauses.isEmpty() && r.pauses.isEmpty()) return r
+        return r.copy(durationMillis = drive + pauses.sumOf { it.millis }, pauses = pauses)
+    }
+
     private fun remainingStops(route: Route, along: Double): List<fr.navgps.app.routing.Waypoint> =
         waypoints(_state.value.stops).filter { w ->
             val pr = Geo.project(w.location, route.points, route.cumulative)
@@ -664,6 +722,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val several = runCatching { g.router.needsSeveralMaps(from, to) }.getOrDefault(false)
+        _state.update { it.copy(routeStart = from) }
         _state.update { it.copy(screen = Screen.ROUTE_PREVIEW, routing = true, routeError = null, previewCollapsed = false, mode = if (keepMode) it.mode else settings.value.defaultMode,
             routingNote = if (several) "Trajet sur plusieurs cartes : le calcul peut prendre jusqu'à une minute (plus long la toute première fois)." else null) }
         val stopsW = waypoints(_state.value.stops)
@@ -681,9 +740,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     ?: RouteResult.Failure("Le calcul de l'itinéraire a pris trop de temps (plus d'une minute). Réessayez.")
             }
             // Arrêts prévus (plein, recharge, pause) : leur durée s'ajoute au trajet en voiture
-            val pauseMs = _state.value.stopExtras.values.sumOf { it.pauseMinutes } * 60_000L
-            val ok = results.mapNotNull { (m, r) -> (r as? RouteResult.Success)?.let { m to it.route } }.toMap()
-                .mapValues { (m, r) -> if (m == TravelMode.CAR && pauseMs > 0) r.copy(durationMillis = r.durationMillis + pauseMs) else r }
+            val ok = results.mapNotNull { (m, r) -> (r as? RouteResult.Success)?.let { m to withPauses(it.route) } }.toMap()
             var err = (results[_state.value.mode] as? RouteResult.Failure)?.message
             if (ok.isEmpty() && err?.contains("trop de temps") != true) withContext(Dispatchers.Default) { crossRegionMessage(from, to) }?.let { err = it }
             _state.update { it.copy(routes = ok, routing = false, routeError = if (ok.isEmpty()) err ?: "Itinéraire introuvable" else null,
@@ -703,7 +760,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 else runCatching { g.router.routeOptions(from, to, TravelMode.CAR, first.regionId, mainRoads = main, alternatives = 2) }.getOrNull()
             }
             val opts = kotlinx.coroutines.withTimeoutOrNull(ROUTE_TIMEOUT_MS) { optsJob.await() }
-            val list = opts?.routes.orEmpty()
+            val list = opts?.routes.orEmpty().map { withPauses(it) }
             if (_state.value.routes[TravelMode.CAR] !== first || _state.value.screen != Screen.ROUTE_PREVIEW) {
                 _state.update { it.copy(loadingOptions = false) }
                 return@launch
@@ -723,7 +780,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun stopOptions(from: LatLon, to: LatLon, stops: List<fr.navgps.app.routing.Waypoint>, first: Route, main: Boolean): fr.navgps.app.routing.RouteOptions {
         val other = (g.router.routeWithStops(from, to, stops, TravelMode.CAR, !main) as? RouteResult.Success)?.route
         val a = first.copy(label = if (main) "Grands axes" else "Le plus rapide")
-        val differs = other != null && (kotlin.math.abs(other.durationMillis - first.durationMillis) > 60_000 ||
+        val differs = other != null && (kotlin.math.abs(other.durationMillis - first.driveMillis) > 60_000 ||
             kotlin.math.abs(other.distanceMeters - first.distanceMeters) > 1_000)
         return fr.navgps.app.routing.RouteOptions(if (differs) listOf(a, other!!.copy(label = if (main) "Le plus rapide" else "Grands axes")) else listOf(a), null)
     }
@@ -756,6 +813,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(optionInfos = infos,
                     routeInfos = if (s.routes[TravelMode.CAR] === route) s.routeInfos + (TravelMode.CAR to info) else s.routeInfos)
             }
+            persistFavoriteTrip()
         }
     }
 
@@ -799,6 +857,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val info = withContext(Dispatchers.IO) { runCatching { infoFor(route) }.getOrNull() } ?: return@launch
             if (_state.value.routes[it] === route) _state.update { s -> s.copy(routeInfos = s.routeInfos + (it to info)) }
             then(info)
+            persistFavoriteTrip()
         }
     }
 
@@ -878,7 +937,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val places = chosen.map { c -> Place(c.poi.name.ifBlank { c.defaultName }, c.poi.place, PlaceKind.POI, null, c.poi.location) }
         _state.update { s ->
             // Ordre du trajet : les étapes déjà choisies gardent leur place, les arrêts sont rangés par distance
-            s.copy(stops = (s.stops + places).sortedBy { p -> s.route?.let { r -> Geo.project(p.location, r.points, r.cumulative)?.alongMeters } ?: 0.0 },
+            s.copy(favoriteId = null, stops = (s.stops + places).sortedBy { p -> s.route?.let { r -> Geo.project(p.location, r.points, r.cumulative)?.alongMeters } ?: 0.0 },
                 stopExtras = s.stopExtras + chosen.associate { it.poi.location to StopExtra(it.pauseMinutes, it.purpose, it.poi.place) },
                 stopAsk = null, stopsAsked = true, pendingStart = sim)
         }
@@ -899,7 +958,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             it.cameras = _state.value.routeInfos[route.mode]?.cameras.orEmpty()
         }
         trip = TripTracker(simulate)
-        val avg = (route.distanceMeters / (route.durationMillis / 1000.0).coerceAtLeast(1.0)).coerceIn(1.0, 45.0)
+        val avg = (route.distanceMeters / (route.driveMillis / 1000.0).coerceAtLeast(1.0)).coerceIn(1.0, 45.0)
         _state.update { it.copy(screen = Screen.NAVIGATION, simulating = simulate, arrived = false, nav = null, following = true, speedKmh = 0,
             tripSummary = null, offRoute = null, rerouting = false,
             sim = it.sim.copy(paused = false, along = 0.0, avgSpeedMps = avg, factor = settings.value.simFactor.coerceIn(1f, 20f)), navStartMs = System.currentTimeMillis()) }
@@ -929,7 +988,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** Abandonne complètement l'itinéraire (départ et destination effacés). */
     fun clearTrip() {
         stopNavigation()
-        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null) }
+        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null, favoriteId = null) }
     }
 
     fun setFollowing(f: Boolean) = _state.update { it.copy(following = f) }

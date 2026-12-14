@@ -5,6 +5,7 @@ import fr.navgps.app.core.LatLon
 import kotlin.math.abs
 
 /** Une voie de circulation : flèches peintes (left, through, right…) et voie à emprunter ou non. */
+@kotlinx.serialization.Serializable
 data class Lane(val indications: List<String>, val active: Boolean)
 
 /** Donnée de carrefour (voies à l'approche ou direction au départ d'un tronçon). */
