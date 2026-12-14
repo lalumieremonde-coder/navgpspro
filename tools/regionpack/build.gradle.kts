@@ -2,6 +2,7 @@
 // Réutilise le code de l'application (sans Android) pour produire exactement les mêmes fichiers.
 plugins {
     kotlin("jvm") version "2.3.0"
+    kotlin("plugin.serialization") version "2.3.0"
     application
 }
 repositories { mavenCentral() }
@@ -28,6 +29,8 @@ dependencies {
     implementation("org.openstreetmap.osmosis:osmosis-osm-binary:0.47.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.xerial:sqlite-jdbc:3.47.1.0")
+    // Annotations @Serializable du code de l'application (LatLon…)
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.slf4j:slf4j-simple:1.7.36")
 }
 application {
