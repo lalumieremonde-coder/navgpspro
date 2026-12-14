@@ -7,7 +7,7 @@ Pour chaque région de l'application dont les extraits Geofabrik appartiennent a
 (niveaux 0, 1 et 2) qui touchent le contour Geofabrik de la région élargi d'environ 5 km, dans un .tar.gz.
 Écrit aussi manifest-<jeu>.json (version du jeu, paquets, tailles, sommes SHA-256).
 """
-import hashlib, json, os, sys, tarfile, urllib.request
+import hashlib, json, os, sys, tarfile, time, urllib.request
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from shapely.prepared import prep
@@ -48,7 +48,17 @@ def parse_poly(text):
 def poly_of(src, cache):
     path = os.path.join(cache, src.replace("/", "_") + ".poly")
     if not os.path.exists(path):
-        urllib.request.urlretrieve(f"https://download.geofabrik.de/{src}.poly", path)
+        # Geofabrik refuse parfois certains serveurs de GitHub : nouveaux essais, puis miroir d'OpenStreetMap France
+        urls = [f"https://download.geofabrik.de/{src}.poly"] * 3 + [
+            f"https://download.openstreetmap.fr/polygons/{src.replace('-', '_')}.poly",
+            f"https://download.openstreetmap.fr/polygons/{src}.poly"]
+        for k, u in enumerate(urls):
+            try:
+                urllib.request.urlretrieve(u, path); break
+            except Exception as e:
+                print(f"  contour {src} : {e}")
+                if k == len(urls) - 1: raise
+                time.sleep(20)
     return parse_poly(open(path).read())
 
 

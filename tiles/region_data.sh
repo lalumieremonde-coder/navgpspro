@@ -26,7 +26,7 @@ dl() { curl -sSfL --retry 10 --retry-all-errors --retry-delay 60 --connect-timeo
 PARTS=()
 for src in ${SOURCES//,/ }; do
   f="part-$(echo "$src" | tr '/' '_').osm.pbf"
-  dl "$f" "https://download.geofabrik.de/${src}-latest.osm.pbf"
+  "$HERE/osm_download.sh" "$src" "$f"
   PARTS+=("$f")
 done
 OSM_DATE=$(osmium fileinfo -g header.option.osmosis_replication_timestamp "${PARTS[0]}" | cut -c1-10)
