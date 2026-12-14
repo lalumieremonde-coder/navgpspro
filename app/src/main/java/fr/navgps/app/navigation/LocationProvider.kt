@@ -28,11 +28,20 @@ class LocationProvider(context: Context) {
     @SuppressLint("MissingPermission")
     fun updates(intervalMs: Long = 1000): Flow<Fix> = callbackFlow {
         var lastGpsAt = 0L
-        val listener = LocationListener { loc ->
-            if (loc.provider == LocationManager.GPS_PROVIDER) lastGpsAt = System.currentTimeMillis()
-            // N'utiliser le réseau que si le GPS est muet depuis 5 s
-            if (loc.provider != LocationManager.GPS_PROVIDER && System.currentTimeMillis() - lastGpsAt < 5000) return@LocationListener
-            trySend(loc.toFix())
+        // Objet complet, pas de lambda : avant Android 11, onProviderEnabled/onProviderDisabled/onStatusChanged
+        // n'ont pas d'implémentation par défaut, et un GPS coupé faisait planter l'application (AbstractMethodError).
+        val listener = object : LocationListener {
+            override fun onLocationChanged(loc: Location) {
+                if (loc.provider == LocationManager.GPS_PROVIDER) lastGpsAt = System.currentTimeMillis()
+                // N'utiliser le réseau que si le GPS est muet depuis 5 s
+                if (loc.provider != LocationManager.GPS_PROVIDER && System.currentTimeMillis() - lastGpsAt < 5000) return
+                trySend(loc.toFix())
+            }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            @Deprecated("Remplacé depuis Android 10, mais obligatoire avant Android 11")
+            @Suppress("OVERRIDE_DEPRECATION")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
         }
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, listener, Looper.getMainLooper()) }
         if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
