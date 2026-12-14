@@ -605,7 +605,7 @@ fun RoadbookExportDialog(
                     }
                     exported != null -> {
                         Text(exported.name, color = NavColors.Text, style = MaterialTheme.typography.titleSmall)
-                        Text(if (exported.savedToDownloads) "Enregistré dans Téléchargements › NavGPS." else "Fichier prêt : ouvrez-le ou partagez-le pour le garder.",
+                        Text(if (exported.savedToDownloads) "Enregistré dans Téléchargements › NavGPSPro." else "Fichier prêt : ouvrez-le ou partagez-le pour le garder.",
                             color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GradientButton("Ouvrir", Icons.Filled.MenuBook, onClick = {

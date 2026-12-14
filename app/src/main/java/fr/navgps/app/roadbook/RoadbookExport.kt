@@ -9,7 +9,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
 
-/** Fichier du carnet de route : copie dans Téléchargements/NavGPS (Android 10+) et lien de partage. */
+/** Fichier du carnet de route : copie dans Téléchargements/NavGPSPro (Android 10+) et lien de partage. */
 data class ExportedFile(val name: String, val mime: String, val shareUri: Uri, val savedToDownloads: Boolean)
 
 object RoadbookExport {
