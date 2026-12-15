@@ -97,6 +97,8 @@ data class MapUiState(
     val offRoute: OffRouteChoice? = null,
     /** Recherche des autres itinéraires voiture en cours. */
     val loadingOptions: Boolean = false,
+    /** Modes dont l'itinéraire est encore en calcul (en arrière-plan, après celui affiché). */
+    val modesLoading: Set<TravelMode> = emptySet(),
     /** Prix du carburant près du départ (flux officiel, gardé hors ligne). */
     val fuelQuote: fr.navgps.app.data.FuelQuote? = null,
     /** Étapes entre le départ et la destination, dans l'ordre. */
@@ -465,6 +467,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun selectPlace(p: Place) {
         if (_state.value.pickingOrigin) { setOrigin(p); return }
         if (_state.value.pickingStop) { addStopPlace(p); return }
+        routeGen++
         g.places.addHistory(p)
         // Nouvelle destination après un trajet : le départ de l'ancien trajet est oublié (retour à « Ma position »).
         // Un départ choisi juste avant (« Partir d'ici ») est gardé.
@@ -731,24 +734,39 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val stopsW = waypoints(_state.value.stops)
         viewModelScope.launch {
             val main = settings.value.mainRoads
-            // Voiture et piéton en parallèle, chacun avec une limite de temps : l'un ne bloque plus l'autre
-            val jobs = TravelMode.entries.associateWith { m ->
-                viewModelScope.async(Dispatchers.Default) {
-                    runCatching { if (stopsW.isEmpty()) g.router.route(from, to, m, mainRoads = main) else g.router.routeWithStops(from, to, stopsW, m, main) }
-                        .getOrElse { RouteResult.Failure(it.message ?: "Erreur de calcul") }
-                }
+            // Le mode affiché d'abord (le moteur de routage ne fait qu'un calcul à la fois) : son itinéraire et ses
+            // infos arrivent sans attendre ceux des autres modes, calculés ensuite en arrière-plan.
+            val first0 = _state.value.mode
+            fun job(m: TravelMode) = viewModelScope.async(Dispatchers.Default) {
+                runCatching { if (stopsW.isEmpty()) g.router.route(from, to, m, mainRoads = main) else g.router.routeWithStops(from, to, stopsW, m, main) }
+                    .getOrElse { RouteResult.Failure(it.message ?: "Erreur de calcul") }
             }
-            val results = jobs.mapValues { (_, d) ->
-                kotlinx.coroutines.withTimeoutOrNull(ROUTE_TIMEOUT_MS) { d.await() }
-                    ?: RouteResult.Failure("Le calcul de l'itinéraire a pris trop de temps (plus d'une minute). Réessayez.")
-            }
+            suspend fun await(d: kotlinx.coroutines.Deferred<RouteResult>) = kotlinx.coroutines.withTimeoutOrNull(ROUTE_TIMEOUT_MS) { d.await() }
+                ?: RouteResult.Failure("Le calcul de l'itinéraire a pris trop de temps (plus d'une minute). Réessayez.")
+            val mainRes = await(job(first0))
+            val others = TravelMode.entries.filter { it != first0 }
+            val results = mapOf(first0 to mainRes)
             // Arrêts prévus (plein, recharge, pause) : leur durée s'ajoute au trajet en voiture
             val ok = results.mapNotNull { (m, r) -> (r as? RouteResult.Success)?.let { m to withPauses(it.route) } }.toMap()
-            var err = (results[_state.value.mode] as? RouteResult.Failure)?.message
+            var err = (mainRes as? RouteResult.Failure)?.message
             if (ok.isEmpty() && err?.contains("trop de temps") != true) withContext(Dispatchers.Default) { crossRegionMessage(from, to) }?.let { err = it }
             _state.update { it.copy(routes = ok, routing = false, routeError = if (ok.isEmpty()) err ?: "Itinéraire introuvable" else null,
-                mode = if (it.mode in ok) it.mode else ok.keys.firstOrNull() ?: it.mode, routeInfos = emptyMap(),
+                routeInfos = emptyMap(), modesLoading = others.toSet(),
                 carOptions = emptyList(), optionInfos = emptyList(), loadingOptions = ok.containsKey(TravelMode.CAR)) }
+            // Les autres modes, sans bloquer la suite
+            val gen = ++routeGen
+            viewModelScope.launch {
+                for (m in others) {
+                    val r = await(job(m))
+                    if (gen != routeGen || _state.value.screen != Screen.ROUTE_PREVIEW && _state.value.screen != Screen.NAVIGATION) return@launch
+                    val route = (r as? RouteResult.Success)?.route?.let { withPauses(it) }
+                    _state.update { s -> s.copy(routes = if (route != null) s.routes + (m to route) else s.routes, modesLoading = s.modesLoading - m) }
+                    if (route != null) {
+                        computeInfo(m, route)
+                        if (m == TravelMode.CAR && first0 != TravelMode.CAR) loadFuelQuote(from)
+                    }
+                }
+            }
             ok.forEach { (m, r) -> computeInfo(m, r) }
             if (ok.containsKey(TravelMode.CAR)) loadFuelQuote(from)
             // Départ demandé avec des arrêts : on part dès que l'itinéraire qui les dessert est prêt
@@ -775,7 +793,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(carOptions = if (merged.size > 1) merged else emptyList(), optionInfos = infos, loadingOptions = false,
                     routes = if (merged.size > 1) s.routes + (TravelMode.CAR to merged.first()) else s.routes)
             }
-            if (merged.size > 1) merged.forEachIndexed { i, r -> computeOptionInfo(i, r) }
+            // Le premier est l'itinéraire déjà affiché : ses infos sont déjà là ou en cours de calcul
+            if (merged.size > 1) merged.forEachIndexed { i, r -> if (i > 0 || !sameTrack(r, first)) computeOptionInfo(i, r) }
         }
     }
 
@@ -807,14 +826,20 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Numéro du dernier calcul d'itinéraire : un calcul en arrière-plan d'un trajet abandonné s'arrête. */
+    private var routeGen = 0
+
+    /** Même tracé (une copie avec un autre nom de variante, ou avec les arrêts ajoutés, garde la liste de points). */
+    private fun sameTrack(a: Route, b: Route) = a === b || (a.points === b.points && a.mode == b.mode)
+
     private fun computeOptionInfo(i: Int, route: Route) {
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) { runCatching { infoFor(route) }.getOrNull() } ?: return@launch
             _state.update { s ->
-                if (s.carOptions.getOrNull(i) !== route) return@update s
+                if (s.carOptions.getOrNull(i)?.let { sameTrack(it, route) } != true) return@update s
                 val infos = s.optionInfos.toMutableList().also { it[i] = info }
                 s.copy(optionInfos = infos,
-                    routeInfos = if (s.routes[TravelMode.CAR] === route) s.routeInfos + (TravelMode.CAR to info) else s.routeInfos)
+                    routeInfos = if (s.routes[TravelMode.CAR]?.let { sameTrack(it, route) } == true) s.routeInfos + (TravelMode.CAR to info) else s.routeInfos)
             }
             persistFavoriteTrip()
         }
@@ -858,7 +883,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun computeInfo(it: TravelMode, route: fr.navgps.app.routing.Route, then: (fr.navgps.app.routing.RouteInfo) -> Unit = {}) {
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) { runCatching { infoFor(route) }.getOrNull() } ?: return@launch
-            if (_state.value.routes[it] === route) _state.update { s -> s.copy(routeInfos = s.routeInfos + (it to info)) }
+            // L'itinéraire affiché peut être une copie (même tracé, nom de variante ajouté) : les infos valent pour lui
+            _state.update { s ->
+                val cur = s.routes[it]
+                if (cur == null || !sameTrack(cur, route)) return@update s
+                s.copy(routeInfos = s.routeInfos + (it to info),
+                    optionInfos = if (it == TravelMode.CAR) s.carOptions.mapIndexed { i, o -> if (sameTrack(o, route)) info else s.optionInfos.getOrNull(i) } else s.optionInfos)
+            }
             then(info)
             persistFavoriteTrip()
         }
@@ -999,6 +1030,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Abandonne complètement l'itinéraire (départ et destination effacés). */
     fun clearTrip() {
+        routeGen++
         stopNavigation()
         _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null, favoriteId = null) }
     }

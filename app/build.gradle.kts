@@ -14,8 +14,8 @@ android {
         applicationId = "fr.navgps.pro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.4.1"
+        versionCode = 9
+        versionName = "1.4.2"
         // URL du catalogue de régions (modifiable aussi dans les Réglages de l'application).
         buildConfigField("String", "DEFAULT_CATALOG_URL", "\"\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -97,6 +97,7 @@ dependencies {
     // IMPORTANT : rester en 1.x (espeak-ng intégré). La 2.x a retiré espeak-ng : les voix Piper y sont muettes.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
 
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 }

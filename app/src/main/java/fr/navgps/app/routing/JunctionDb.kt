@@ -3,25 +3,24 @@ package fr.navgps.app.routing
 import android.database.sqlite.SQLiteDatabase
 import fr.navgps.app.core.LatLon
 import java.io.File
-import kotlin.math.cos
 
 /** Base des carrefours d'une région (junctions.db), créée pendant la préparation de la région. */
 class JunctionDb private constructor(private val db: SQLiteDatabase) : JunctionLookup {
 
     override val dataVersion: Int = runCatching { db.version.coerceAtLeast(1) }.getOrDefault(1)
 
-    override fun near(kind: String, p: LatLon, radiusM: Double): List<JunctionRec> {
-        val dLat = radiusM / 111_320.0
-        val dLon = radiusM / (111_320.0 * cos(Math.toRadians(p.lat)).coerceAtLeast(0.2))
-        val out = ArrayList<JunctionRec>()
+    /** Toute la base en mémoire (chargée une fois, à la première recherche). */
+    private val grid: JunctionGrid by lazy {
+        val rows = ArrayList<JunctionRec>()
         synchronized(db) {
-            db.rawQuery(
-                "SELECT lat, lon, bearing, value FROM junctions WHERE kind = ? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
-                arrayOf(kind, (p.lat - dLat).toString(), (p.lat + dLat).toString(), (p.lon - dLon).toString(), (p.lon + dLon).toString()),
-            ).use { c -> while (c.moveToNext()) out += JunctionRec(kind, c.getDouble(0), c.getDouble(1), c.getDouble(2), c.getString(3)) }
+            db.rawQuery("SELECT kind, lat, lon, bearing, value FROM junctions", null).use { c ->
+                while (c.moveToNext()) rows += JunctionRec(c.getString(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getString(4) ?: "")
+            }
         }
-        return out
+        JunctionGrid(rows.asSequence(), dataVersion)
     }
+
+    override fun near(kind: String, p: LatLon, radiusM: Double): List<JunctionRec> = grid.near(kind, p, radiusM)
 
     fun close() = runCatching { db.close() }
 

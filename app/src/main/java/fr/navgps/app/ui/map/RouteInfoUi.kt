@@ -380,9 +380,9 @@ fun TripSummaryDialog(s: TripSummary, onDismiss: () -> Unit) {
 @Composable
 fun SpeedLimitSign(limit: Int, modifier: Modifier = Modifier) {
     Box(
-        modifier.size(56.dp).clip(CircleShape).background(Color.White).border(6.dp, Color(0xFFD7261E), CircleShape),
+        modifier.size(70.dp).clip(CircleShape).background(Color.White).border(7.dp, Color(0xFFD7261E), CircleShape),
         contentAlignment = Alignment.Center,
-    ) { Text("$limit", color = Color.Black, fontSize = if (limit >= 100) 18.sp else 22.sp, fontWeight = FontWeight.Black) }
+    ) { Text("$limit", color = Color.Black, fontSize = if (limit >= 100) 24.sp else 29.sp, fontWeight = FontWeight.Black) }
 }
 
 /** Zone de danger (France) sous le bandeau. */
@@ -393,9 +393,9 @@ fun DangerZoneChip(remaining: Double) {
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Warning, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Icon(Icons.Filled.Warning, null, tint = Color.White, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Zone de danger · encore ${Format.distanceShort(remaining)}", color = Color.White, fontWeight = FontWeight.Bold)
+        Text("Zone de danger · encore ${Format.distanceShort(remaining)}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
     }
 }
 
@@ -406,9 +406,9 @@ fun CameraChip(meters: Double) {
         Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFD7261E)).padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.CameraAlt, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Icon(Icons.Filled.CameraAlt, null, tint = Color.White, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Radar · ${Format.distanceShort(meters)}", color = Color.White, fontWeight = FontWeight.Bold)
+        Text("Radar · ${Format.distanceShort(meters)}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
     }
 }
 

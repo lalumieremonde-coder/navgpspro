@@ -137,3 +137,38 @@ object JunctionEnricher {
         return null
     }
 }
+
+/**
+ * Données de carrefours en mémoire, rangées par cases de ≈ 1 km : une recherche autour d'un point ne lit que
+ * quelques cases. Une région ne compte que quelques dizaines de milliers d'éléments (quelques Mo) ; les charger
+ * une fois évite des dizaines de milliers de requêtes SQLite par calcul d'infos du trajet.
+ */
+class JunctionGrid(records: Sequence<JunctionRec>, override val dataVersion: Int = JunctionDb.VERSION) : JunctionLookup {
+    private val cells = HashMap<String, HashMap<Long, ArrayList<JunctionRec>>>()
+    var size = 0; private set
+
+    init {
+        for (r in records) {
+            cells.getOrPut(r.kind) { HashMap() }.getOrPut(key(cell(r.lat), cell(r.lon))) { ArrayList(4) }.add(r)
+            size++
+        }
+    }
+
+    override fun near(kind: String, p: LatLon, radiusM: Double): List<JunctionRec> {
+        val byCell = cells[kind] ?: return emptyList()
+        val dLat = radiusM / 111_320.0
+        val dLon = radiusM / (111_320.0 * kotlin.math.cos(Math.toRadians(p.lat)).coerceAtLeast(0.2))
+        val out = ArrayList<JunctionRec>()
+        for (cy in cell(p.lat - dLat)..cell(p.lat + dLat)) for (cx in cell(p.lon - dLon)..cell(p.lon + dLon)) {
+            val list = byCell[key(cy, cx)] ?: continue
+            for (r in list) if (r.lat >= p.lat - dLat && r.lat <= p.lat + dLat && r.lon >= p.lon - dLon && r.lon <= p.lon + dLon) out += r
+        }
+        return out
+    }
+
+    private companion object {
+        const val STEP = 0.01
+        fun cell(v: Double) = kotlin.math.floor(v / STEP).toInt()
+        fun key(y: Int, x: Int) = (y.toLong() shl 32) or (x.toLong() and 0xffffffffL)
+    }
+}

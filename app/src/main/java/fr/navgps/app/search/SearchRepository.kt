@@ -188,6 +188,17 @@ class SearchRepository {
         }.getOrDefault(emptyList())
     }
 
+    /** Emprise d'une carte d'après ses localités (+ 0,1°), calculée une fois. */
+    private val boxes = ConcurrentHashMap<String, DoubleArray>()
+    private fun covers(id: String, db: SQLiteDatabase, p: LatLon): Boolean {
+        val b = boxes.getOrPut(id) {
+            val cs = citiesOf(id, db)
+            if (cs.isEmpty()) doubleArrayOf(-90.0, 90.0, -180.0, 180.0)
+            else doubleArrayOf(cs.minOf { it.lat } - 0.1, cs.maxOf { it.lat } + 0.1, cs.minOf { it.lon } - 0.1, cs.maxOf { it.lon } + 0.1)
+        }
+        return p.lat in b[0]..b[1] && p.lon in b[2]..b[3]
+    }
+
     /**
      * Ville proche d'un point (péage, étape) : une ville à moins de 15 km de préférence,
      * sinon un village à moins de 6 km, sinon la localité la plus proche à moins de 3 km.
@@ -214,7 +225,9 @@ class SearchRepository {
         val dLat = maxMeters / 111_320.0
         val dLon = maxMeters / (111_320.0 * cos(Math.toRadians(p.lat)).coerceAtLeast(0.1))
         var best: String? = null; var bestD = maxMeters
-        for (db in dbs.values) runCatching {
+        for ((id, db) in dbs) runCatching {
+            // Seulement les cartes qui couvrent ce point (toutes les régions peuvent être installées)
+            if (!covers(id, db, p)) return@runCatching
             db.rawQuery(
                 """SELECT name, detail, lat, lon FROM places
                    WHERE category IS NULL AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND kind = 'address' LIMIT 500""",

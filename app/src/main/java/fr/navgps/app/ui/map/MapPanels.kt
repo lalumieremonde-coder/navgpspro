@@ -516,8 +516,8 @@ fun RoutePreviewSheet(
                 TravelMode.entries.forEach { m ->
                     val r = state.routes[m]
                     ModeTile(
-                        mode = m, selected = m == state.mode, loading = state.routing,
-                        primary = r?.let { Format.durationShort(it.durationMillis) } ?: if (state.routing) "…" else "—",
+                        mode = m, selected = m == state.mode, loading = state.routing || m in state.modesLoading,
+                        primary = r?.let { Format.durationShort(it.durationMillis) } ?: if (state.routing || m in state.modesLoading) "…" else "—",
                         secondary = r?.let { Format.distanceShort(it.distanceMeters) } ?: "",
                         onClick = { onMode(m) }, modifier = Modifier.weight(1f),
                     )
