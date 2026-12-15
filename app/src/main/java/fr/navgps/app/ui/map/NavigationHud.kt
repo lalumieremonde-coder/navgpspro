@@ -105,10 +105,10 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                         targetState = next?.type ?: ManeuverType.CONTINUE,
                         transitionSpec = { (scaleIn() + fadeIn()) togetherWith fadeOut() }, label = "icon",
                     ) { type ->
-                        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                            Icon(type.icon(), null, tint = Color.White, modifier = Modifier.size(60.dp))
+                        Box(Modifier.size(78.dp), contentAlignment = Alignment.Center) {
+                            Icon(type.icon(), null, tint = Color.White, modifier = Modifier.size(74.dp))
                             if (type == ManeuverType.ROUNDABOUT && (next?.exitNumber ?: 0) > 0) {
-                                Text("${next!!.exitNumber}", color = Color.White, fontWeight = FontWeight.Black,
+                                Text("${next!!.exitNumber}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp,
                                     modifier = Modifier.align(Alignment.BottomEnd))
                             }
                         }
@@ -116,21 +116,21 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(Format.distanceShort(nav.distanceToNextManeuver), color = Color.White,
-                            fontSize = 32.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+                            fontSize = 42.sp, fontWeight = FontWeight.Bold, lineHeight = 44.sp)
                         val street = next?.streetName?.ifBlank { null }
                         Text(
                             street ?: shortAction(next?.type ?: ManeuverType.CONTINUE, next?.exitNumber ?: 0),
-                            color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp,
+                            color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold, lineHeight = 31.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         if (street != null) Text(
-                            shortAction(next.type, next.exitNumber), color = Color.White.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                            shortAction(next.type, next.exitNumber), color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 19.sp, lineHeight = 22.sp, maxLines = 1,
                         )
                         // Direction du panneau (« A61 · Toulouse »), façon panneau routier
                         next?.destination?.let { d ->
                             Text(
-                                "➜ $d", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                "➜ $d", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp))
                                     .background(Color(0xFF1F4FA8)).border(1.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
@@ -153,13 +153,13 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                 Modifier.fillMaxWidth().background(NavGreenDark).padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Puis", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text("Puis", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))
-                Icon(then.type.icon(), null, tint = Color.White, modifier = Modifier.size(24.dp))
+                Icon(then.type.icon(), null, tint = Color.White, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     then.streetName.ifBlank { shortAction(then.type, then.exitNumber) },
-                    color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White, fontSize = 19.sp, lineHeight = 22.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -205,21 +205,21 @@ fun NavigationBottomBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 6.dp)) {
                 Text("%02d:%02d".format(arrival.hour, arrival.minute), color = NavColors.Success,
-                    fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+                    fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
                 Text(if (simulating) "simulation" else "arrivée", color = if (simulating) NavColors.Orange else NavColors.TextDim,
-                    style = MaterialTheme.typography.labelSmall)
+                    fontSize = 14.sp, lineHeight = 16.sp)
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("${Format.durationShort(remainingMs)} · ${Format.distanceShort(remainingM)}",
-                    color = NavColors.Text, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    color = NavColors.Text, fontSize = 25.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, maxLines = 1)
                 Text("Parcouru ${Format.distanceShort(travelledM)} · ${Format.durationShort(elapsedMs)}",
-                    color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    color = NavColors.TextDim, fontSize = 16.sp, lineHeight = 19.sp, maxLines = 1)
             }
             Box(
-                Modifier.size(46.dp).clip(CircleShape).background(NavColors.Danger.copy(alpha = 0.9f)).clickable(onClick = onStop),
+                Modifier.size(54.dp).clip(CircleShape).background(NavColors.Danger.copy(alpha = 0.9f)).clickable(onClick = onStop),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Close, "Arrêter", tint = Color.White, modifier = Modifier.size(26.dp)) }
+            ) { Icon(Icons.Filled.Close, "Arrêter", tint = Color.White, modifier = Modifier.size(30.dp)) }
         }
     }
 }
@@ -288,14 +288,14 @@ private fun SimButton(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
 @Composable
 fun SpeedBubble(kmh: Int, modifier: Modifier = Modifier, over: Boolean = false) {
     Box(
-        modifier.size(74.dp).shadow(16.dp, CircleShape, spotColor = if (over) NavColors.Danger else NavColors.Cyan).clip(CircleShape)
+        modifier.size(88.dp).shadow(16.dp, CircleShape, spotColor = if (over) NavColors.Danger else NavColors.Cyan).clip(CircleShape)
             .background(if (over) Brush.radialGradient(listOf(Color(0xFFE5484D), Color(0xFF8E1B1F))) else Brush.radialGradient(listOf(NavColors.SurfaceHigh, NavColors.Night)))
             .border(3.dp, if (over) Brush.horizontalGradient(listOf(Color.White, Color.White)) else NavColors.accentGradient, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$kmh", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
-            Text("km/h", color = NavColors.TextDim, fontSize = 11.sp)
+            Text("$kmh", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+            Text("km/h", color = NavColors.TextDim, fontSize = 13.sp)
         }
     }
 }
