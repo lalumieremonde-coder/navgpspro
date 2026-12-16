@@ -485,9 +485,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun saveFavorite(label: String, category: String, fullTrip: Boolean) {
         val s = _state.value
         val p = s.selected ?: return
+        // Trajet complet : le départ est toujours enregistré, même « Ma position » (le lieu où l'on était),
+        // sinon le trajet rouvert ailleurs partirait de là où l'on se trouve
+        val from = if (!fullTrip) null else s.origin ?: currentPosition()?.let { here ->
+            val city = runCatching { g.search.nearestCity(here) }.getOrNull()
+            Place(name = city?.let { "Départ, $it" } ?: "Point de départ", detail = "", kind = fr.navgps.app.search.PlaceKind.CITY,
+                category = null, location = here)
+        }
         g.places.addFavorite(fr.navgps.app.data.Favorite(
             category = category, place = fr.navgps.app.data.SavedPlace.of(p), fullTrip = fullTrip,
-            origin = if (fullTrip) s.origin?.let { fr.navgps.app.data.SavedPlace.of(it) } else null,
+            origin = from?.let { fr.navgps.app.data.SavedPlace.of(it) },
             mode = if (fullTrip) s.mode.name else null, label = label,
         ))
     }

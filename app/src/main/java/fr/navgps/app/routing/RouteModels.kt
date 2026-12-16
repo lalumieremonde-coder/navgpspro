@@ -48,6 +48,8 @@ data class Route(
     val mainRoads: Boolean = false,
     /** Nom de la variante quand plusieurs itinéraires sont proposés : « Le plus rapide », « Grands axes »… */
     val label: String = "",
+    /** Feux tricolores sur l'itinéraire (distance depuis le départ, m) ; non fournis par GraphHopper. */
+    val signals: List<Double> = emptyList(),
 ) {
     /** Valeur du tronçon contenant le point d'indice [idx]. */
     fun spanAt(spans: List<Span>, idx: Int): Span? {

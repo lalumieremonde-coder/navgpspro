@@ -22,10 +22,19 @@ class InstructionPhrases {
     fun rerouting(mode: TravelMode) =
         if (mode == TravelMode.CAR) "Recalcul de l'itinéraire." else "Nouvel itinéraire."
 
-    fun inDistance(m: Maneuver, dist: Double, withLanes: Boolean = false): String {
+    /**
+     * « Dans 300 mètres, au feu, tournez à droite sur la rue X. » ; avec [then] (manœuvre toute proche) :
+     * « …, puis aussitôt après, prenez la sortie à gauche, direction Ramonville. »
+     */
+    fun inDistance(m: Maneuver, dist: Double, withLanes: Boolean = false, then: Maneuver? = null, landmark: String? = null): String {
         if (m.type == ManeuverType.ARRIVE) return "Dans ${Format.distanceSpoken(dist)}, vous serez arrivé."
         val lanes = if (withLanes) m.lanes?.let { fr.navgps.app.routing.LaneLogic.phrase(it) }?.let { " ${capitalize(it)}." } ?: "" else ""
-        return "Dans ${Format.distanceSpoken(dist)}, ${action(m)}$lanes"
+        val lm = landmark?.let { "$it, " } ?: ""
+        val chained = then?.takeIf { it.type != ManeuverType.ARRIVE }
+        // Deux manœuvres enchaînées : la direction utile est celle de la seconde, on ne la dit qu'une fois
+        val first = "Dans ${Format.distanceSpoken(dist)}, $lm${action(m, withDirection = chained?.destination.isNullOrBlank())}"
+        val next = chained?.let { " Puis aussitôt après, ${action(it)}" } ?: ""
+        return first + lanes + next
     }
 
     /** « direction A 61, Toulouse » à partir du panneau (« A61 · Toulouse »). */
@@ -41,14 +50,15 @@ class InstructionPhrases {
         return "Restez $road pendant ${Format.distanceSpoken(dist)}. Puis, dans environ ${Format.durationSpoken(millis)}, $then"
     }
 
-    fun now(m: Maneuver, then: Maneuver?): String {
+    fun now(m: Maneuver, then: Maneuver?, landmark: String? = null): String {
         if (m.type == ManeuverType.ARRIVE) return "Votre destination est droit devant."
-        val first = capitalize(action(m))
-        return if (then != null && then.type != ManeuverType.ARRIVE) "$first, puis ${action(then)}" else first
+        val chained = then != null && then.type != ManeuverType.ARRIVE
+        val first = capitalize((landmark?.let { "$it, " } ?: "") + action(m, withDirection = !chained || then?.destination.isNullOrBlank()))
+        return if (chained) "${first.removeSuffix(".")}, puis ${action(then)}" else first
     }
 
-    private fun action(m: Maneuver): String {
-        val dir = direction(m)
+    private fun action(m: Maneuver, withDirection: Boolean = true): String {
+        val dir = if (withDirection) direction(m) else ""
         val st = streetSuffix(m.streetName)
         val street = if (dir.isNotEmpty() && st != ".") "$dir,$st" else dir + st
         return when (m.type) {
