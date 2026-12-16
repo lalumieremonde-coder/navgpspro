@@ -203,8 +203,16 @@ class JunctionTest {
 
         // 3. Rond-point, 2e sortie : direction Albi
         val r3 = (router.route(LatLon(43.6046, 1.4400), LatLon(43.6148, 1.4500), TravelMode.CAR) as RouteResult.Success).route
-        r3.maneuvers.forEach { println("  3: ${it.type} exit=${it.exitNumber} ${it.streetName} dest=${it.destination}") }
+        r3.maneuvers.forEach { println("  3: ${it.type} exit=${it.exitNumber} angle=${it.turnAngle} ${it.streetName} dest=${it.destination}") }
         val ra = r3.maneuvers.first { it.type == ManeuverType.ROUNDABOUT }
+        // Pictogramme : 2e sortie en face ; 1re à droite ; 3e à gauche
+        assertTrue(kotlin.math.abs(ra.turnAngle!!) <= 20)
+        val east = (router.route(LatLon(43.6046, 1.4400), LatLon(43.6100, 1.4560), TravelMode.CAR) as RouteResult.Success).route
+            .maneuvers.first { it.type == ManeuverType.ROUNDABOUT }
+        val west = (router.route(LatLon(43.6046, 1.4400), LatLon(43.6100, 1.4440), TravelMode.CAR) as RouteResult.Success).route
+            .maneuvers.first { it.type == ManeuverType.ROUNDABOUT }
+        println("  angles : est=${east.turnAngle} ouest=${west.turnAngle}")
+        assertTrue(east.turnAngle!! in 60..120); assertTrue(west.turnAngle!! in -120..-60)
         // Péages : tronçon payant 7 -> 20 -> rond-point (environ 1 km), aucun sur le trajet 1
         assertTrue(recs.count { it.kind == "toll" } >= 4)
         val toll3 = RouteInfoCalc.compute(r3, lookup).tollMeters!!

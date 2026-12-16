@@ -106,7 +106,9 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                         transitionSpec = { (scaleIn() + fadeIn()) togetherWith fadeOut() }, label = "icon",
                     ) { type ->
                         Box(Modifier.size(78.dp), contentAlignment = Alignment.Center) {
-                            Icon(type.icon(), null, tint = Color.White, modifier = Modifier.size(74.dp))
+                            val angle = next?.turnAngle
+                            if (type == ManeuverType.ROUNDABOUT && angle != null) fr.navgps.app.ui.components.RoundaboutIcon(angle, Modifier.size(74.dp))
+                            else Icon(type.icon(), null, tint = Color.White, modifier = Modifier.size(74.dp))
                             if (type == ManeuverType.ROUNDABOUT && (next?.exitNumber ?: 0) > 0) {
                                 Text("${next!!.exitNumber}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp,
                                     modifier = Modifier.align(Alignment.BottomEnd))
@@ -155,7 +157,9 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
             ) {
                 Text("Puis", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))
-                Icon(then.type.icon(), null, tint = Color.White, modifier = Modifier.size(32.dp))
+                val ta = then.turnAngle
+                if (then.type == ManeuverType.ROUNDABOUT && ta != null) fr.navgps.app.ui.components.RoundaboutIcon(ta, Modifier.size(32.dp))
+                else Icon(then.type.icon(), null, tint = Color.White, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     then.streetName.ifBlank { shortAction(then.type, then.exitNumber) },

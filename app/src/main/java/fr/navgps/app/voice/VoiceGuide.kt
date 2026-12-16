@@ -105,8 +105,9 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
      * Prononce [text]. Une annonce urgente interrompt l'annonce en cours ;
      * sinon elle est mise en file d'attente.
      */
-    fun speak(text: String, urgent: Boolean = false) {
-        if (!enabled || text.isBlank()) return
+    fun speak(text0: String, urgent: Boolean = false) {
+        if (!enabled || text0.isBlank()) return
+        val text = fr.navgps.app.navigation.SpeechText.forSpeech(text0)
         val myGen = if (urgent) generation.incrementAndGet().also { stopCurrent() } else generation.get()
         executor.execute {
             if (generation.get() != myGen) return@execute // annulée par une annonce plus urgente

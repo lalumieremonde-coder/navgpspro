@@ -28,6 +28,8 @@ data class Maneuver(
     val lanes: List<Lane>? = null,
     /** direction indiquée sur le panneau (« A61 · Toulouse »), si connue */
     val destination: String? = null,
+    /** Rond-point : angle de la sortie par rapport à l'entrée (degrés, 0 = en face, + = à droite, - = à gauche). */
+    val turnAngle: Int? = null,
 )
 
 data class Route(

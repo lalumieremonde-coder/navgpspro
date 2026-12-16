@@ -471,6 +471,7 @@ class OfflineRouter {
                 atMeters = along,
                 location = loc,
                 exitNumber = (ins as? RoundaboutInstruction)?.exitNumber ?: 0,
+                turnAngle = (ins as? RoundaboutInstruction)?.let { ra -> roundaboutAngle(ra) },
             )
             along += ins.distance
         }
@@ -504,4 +505,16 @@ class OfflineRouter {
         Instruction.USE_ROUNDABOUT -> ManeuverType.ROUNDABOUT
         else -> ManeuverType.CONTINUE
     }
+}
+
+
+/**
+ * Sortie de rond-point en degrés (0 = en face, + = à droite, - = à gauche) d'après GraphHopper : son angle est
+ * la rotation parcourue sur l'anneau (sens inverse des aiguilles d'une montre en France), en radians.
+ */
+internal fun roundaboutAngle(ra: RoundaboutInstruction): Int? {
+    val t = runCatching { ra.turnAngle }.getOrNull() ?: return null
+    if (t.isNaN()) return null
+    val deg = 180.0 - Math.toDegrees(kotlin.math.abs(t))
+    return ((deg.toInt() % 360 + 540) % 360) - 180
 }
