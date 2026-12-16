@@ -61,6 +61,10 @@ fun RouteInfoDialog(
     vehicle: fr.navgps.app.routing.Vehicle? = null, quote: fr.navgps.app.data.FuelQuote? = null,
     tollRate: Double = 0.11,
     onExport: (() -> Unit)? = null,
+    /** Parkings près de la destination, et celui choisi (devenu la destination) avec la destination d'origine. */
+    parkingOptions: List<fr.navgps.app.routing.ParkingSpot> = emptyList(),
+    parking: fr.navgps.app.routing.ParkingSpot? = null,
+    finalDestination: String? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -81,6 +85,16 @@ fun RouteInfoDialog(
                     if (info.pauseMillis > 0) Text("Dont ${Format.durationShort(info.pauseMillis)} d'arrêts prévus · conduite ${Format.durationShort(info.driveMillis)}",
                         color = NavColors.Amber, style = MaterialTheme.typography.labelMedium)
                     if (mainRoads) Text("Calculé par les grands axes (réglage)", color = NavColors.Cyan, style = MaterialTheme.typography.labelMedium)
+                }
+                if (parking != null || parkingOptions.isNotEmpty()) {
+                    item { Head(if (parking != null) "Stationnement" else "Parkings près de la destination") }
+                    if (parking != null && finalDestination != null) item {
+                        Text("Vous vous garez au parking, puis ${Format.distanceShort(parking.walkMeters)} à pied " +
+                            "(${Format.durationShort(parking.walkMillis)}) jusqu'à $finalDestination.",
+                            color = NavColors.Text, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    val list = (listOfNotNull(parking) + parkingOptions.filter { it.location != parking?.location })
+                    list.forEach { p -> item { ParkingRow(p, chosen = p == parking) } }
                 }
                 if (info.pauses.isNotEmpty()) {
                     item { Head("Arrêts prévus (${info.pauses.size})") }

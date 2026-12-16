@@ -93,6 +93,9 @@ data class Roadbook(
     val detours: List<Detour> = emptyList(),
     /** false : la carte ne connaît pas encore le GPL et les bornes. */
     val energyKnown: Boolean = false,
+    /** Stationnement près de la destination : phrase d'en-tête puis un parking par ligne (nom, adresse, marche). */
+    val parkingIntro: String = "",
+    val parkings: List<Entry> = emptyList(),
 )
 
 object RoadbookBuilder {
@@ -104,6 +107,11 @@ object RoadbookBuilder {
         tollRate: Double = 0.11, dangerZones: Boolean = true,
         fuel: String? = null,
         nearby: List<NearbyAccess> = emptyList(),
+        /** Adresses complètes du départ et de la destination (affichées en tête du carnet). */
+        fromAddress: String = "", toAddress: String = "",
+        /** Parking choisi (l'itinéraire s'y arrête) et autres parkings proches de la destination. */
+        parking: fr.navgps.app.routing.ParkingSpot? = null,
+        parkingOptions: List<fr.navgps.app.routing.ParkingSpot> = emptyList(),
         departMillis: Long = System.currentTimeMillis(),
         tz: java.util.TimeZone = java.util.TimeZone.getDefault(),
     ): Roadbook {
@@ -119,6 +127,11 @@ object RoadbookBuilder {
         }
         val total = route.distanceMeters
         val entries = ArrayList<Entry>()
+        // Arrivée : au parking choisi, puis la fin à pied
+        fun arrival(at: Double, clock: String) = if (parking != null)
+            Entry(EntryKind.ARRIVE, Glyph.FLAG, at, clock, "Arrivée au parking : ${parking.name}",
+                "puis ${fmtDist(parking.walkMeters)} à pied (${fmtDuration(parking.walkMillis)}) jusqu'à $to")
+        else Entry(EntryKind.ARRIVE, Glyph.FLAG, at, clock, "Arrivée : $to", toAddress.takeIf { it.isNotBlank() && it != to } ?: "")
 
         // --- Consignes ---
         val mans = route.maneuvers
@@ -127,7 +140,7 @@ object RoadbookBuilder {
             val then = next?.let { (it.atMeters - m.atMeters).coerceAtLeast(0.0) }
             val limit = dominantLimit(route, m.atMeters, next?.atMeters ?: total)
             when (m.type) {
-                ManeuverType.ARRIVE -> entries += Entry(EntryKind.ARRIVE, Glyph.FLAG, m.atMeters.coerceAtMost(total), clockAt(total), "Arrivée : $to")
+                ManeuverType.ARRIVE -> entries += arrival(m.atMeters.coerceAtMost(total), clockAt(total))
                 ManeuverType.VIA -> {
                     val s = nearestStop(stops, m.location)
                     val detail = listOf(s?.purpose.orEmpty(), s?.place.orEmpty(),
@@ -145,7 +158,7 @@ object RoadbookBuilder {
                 )
             }
         }
-        if (entries.none { it.kind == EntryKind.ARRIVE }) entries += Entry(EntryKind.ARRIVE, Glyph.FLAG, total, clockAt(total), "Arrivée : $to")
+        if (entries.none { it.kind == EntryKind.ARRIVE }) entries += arrival(total, clockAt(total))
 
         // --- Étapes « ville » (passage, sans arrêt) ---
         val viaEntries = entries.filter { it.kind == EntryKind.STOP }
@@ -184,6 +197,11 @@ object RoadbookBuilder {
 
         // --- Résumé ---
         val facts = ArrayList<Fact>()
+        // En tête : d'où l'on part et où l'on va, avec les adresses
+        facts += Fact("Départ", fromAddress.ifBlank { from }, EntryKind.DEPART)
+        facts += Fact("Destination", toAddress.ifBlank { to }, EntryKind.ARRIVE)
+        if (parking != null) facts += Fact("Stationnement", "${parking.name}" + (if (parking.address.isNotBlank()) ", ${parking.address}" else "") +
+            " · puis ${fmtDist(parking.walkMeters)} à pied (${fmtDuration(parking.walkMillis)})", EntryKind.STOP)
         facts += Fact("Distance", fmtDist(total), null)
         facts += Fact("Durée", fmtDuration(route.durationMillis), null)
         if (route.pauseMillis > 0) facts += Fact("Arrêts prévus", "${fmtDuration(route.pauseMillis)} (${route.pauses.size} arrêt${if (route.pauses.size > 1) "s" else ""}) · conduite ${fmtDuration(route.driveMillis)}", EntryKind.STOP)
@@ -232,6 +250,15 @@ object RoadbookBuilder {
             tolls = tolls, stopsAndAreas = (areas + entries.filter { it.kind == EntryKind.STOP }).sortedBy { it.atMeters },
             dangers = dangers, dangerZones = dangerZones, notes = notes,
             energy = energy, detourIntro = detourIntro, detours = detours, energyKnown = info?.hasEnergyData == true,
+            parkingIntro = when {
+                parking != null -> "Parking choisi pour $to, et les autres parkings proches (distance et durée à pied jusqu'à la destination) :"
+                parkingOptions.isNotEmpty() -> "Parkings les plus proches de $to (distance et durée à pied jusqu'à la destination) :"
+                else -> ""
+            },
+            parkings = (listOfNotNull(parking) + parkingOptions.filter { it.location != parking?.location }).map { p ->
+                Entry(EntryKind.STOP, Glyph.PIN, 0.0, "", (if (p == parking) "Choisi · " else "") + p.name,
+                    listOf(p.address, "${fmtDist(p.walkMeters)} à pied · ${fmtDuration(p.walkMillis)}").filter { it.isNotBlank() }.joinToString(" · "))
+            },
         )
     }
 

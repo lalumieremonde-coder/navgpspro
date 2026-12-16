@@ -112,6 +112,16 @@ data class MapUiState(
     val stopsAsked: Boolean = false,
     /** Départ à lancer dès que l'itinéraire avec les arrêts choisis est calculé (valeur = simulation). */
     val pendingStart: Boolean? = null,
+    /** Parkings proches de la destination (à pied), pour [parkingFor]. */
+    val parkingOptions: List<fr.navgps.app.routing.ParkingSpot> = emptyList(),
+    val parkingFor: LatLon? = null,
+    val parkingLoading: Boolean = false,
+    /** Question « où vous garer ? » affichée (valeur = simulation). */
+    val parkingAsk: Boolean? = null,
+    val parkingAsked: Boolean = false,
+    /** Parking choisi : il est devenu la destination ; [finalDestination] est la destination d'origine, à pied. */
+    val parking: fr.navgps.app.routing.ParkingSpot? = null,
+    val finalDestination: Place? = null,
     /** Trajet favori affiché (ses itinéraires sont mémorisés avec lui). */
     val favoriteId: String? = null,
     /** Point de départ réel du dernier calcul. */
@@ -285,7 +295,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         when (ev) {
             is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent)
             is NavEvent.Beep -> beep()
-            is NavEvent.Arrived -> _state.update { it.copy(arrived = true, tripSummary = summary(arrived = true)) }
+            is NavEvent.Arrived -> {
+                _state.update { it.copy(arrived = true, tripSummary = summary(arrived = true)) }
+                // Arrivé au parking : rappel de la marche jusqu'à la vraie destination
+                val s = _state.value
+                val pk = s.parking; val fd = s.finalDestination
+                if (pk != null && fd != null) g.voice.speak("Vous pouvez vous garer ici. ${fd.name} est à ${Format.distanceSpoken(pk.walkMeters)} à pied, " +
+                    "environ ${Format.durationSpoken(pk.walkMillis)} de marche.", urgent = false)
+            }
             is NavEvent.RerouteNeeded -> reroute(ev.from)
         }
     }
@@ -477,7 +494,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         g.places.addHistory(p)
         // Nouvelle destination après un trajet : le départ de l'ancien trajet est oublié (retour à « Ma position »).
         // Un départ choisi juste avant (« Partir d'ici ») est gardé.
-        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, favoriteId = null,
+        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, favoriteId = null, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null,
             origin = if (it.hasTrip) null else it.origin, originWarning = if (it.hasTrip) null else it.originWarning,
             carOptions = emptyList(), optionInfos = emptyList(), routeInfos = emptyMap(), previewCollapsed = false) }
         checkCoverage(p, origin = false)
@@ -523,7 +540,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val extras = f.stopExtras.associate { LatLon(it.lat, it.lon) to StopExtra(it.pauseMinutes, it.purpose, it.place) }
         _state.update { it.copy(origin = origin, selected = dest, selectedAddress = null, mode = f.travelMode ?: it.mode, query = "", results = emptyList(),
             nearbyCategory = null, routes = emptyMap(), placeWarning = null, originWarning = null,
-            stops = stops, stopExtras = extras, stopsAsked = extras.isNotEmpty(), favoriteId = f.id) }
+            stops = stops, stopExtras = extras, stopsAsked = extras.isNotEmpty(), favoriteId = f.id, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null) }
         checkCoverage(dest, origin = false)
         origin?.let { checkCoverage(it, origin = true) }
         // Itinéraires mémorisés avec le favori : rien à recalculer si l'on part du même endroit
@@ -620,8 +637,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val here = s.origin?.name ?: s.location?.let { runCatching { g.search.nearestCity(it) }.getOrNull() } ?: "Ma position"
-                    val to = s.selected?.name ?: "Destination"
+                    // Départ et destination avec leurs adresses (en tête du carnet)
+                    val startPt = s.routeStart ?: s.origin?.location ?: s.location
+                    val startAddr = startPt?.let { runCatching { g.search.nearestAddress(it, 150.0) }.getOrNull() }
+                    val startCity = startPt?.let { runCatching { g.search.nearestCity(it) }.getOrNull() }
+                    val here = s.origin?.name ?: startCity ?: "Ma position"
+                    val fromAddress = s.origin?.let { o -> fr.navgps.app.search.Addresses.full(o, null,
+                            if (o.kind == PlaceKind.POI) runCatching { g.search.nearestAddress(o.location, 120.0) }.getOrNull() else null) }
+                        ?: listOfNotNull("Ma position", startAddr ?: startCity).joinToString(" : ")
+                    val dest = s.finalDestination ?: s.selected
+                    val to = dest?.name ?: "Destination"
+                    val toAddress = dest?.let { d -> fr.navgps.app.search.Addresses.full(d, null,
+                        if (d.kind == PlaceKind.POI || d.kind == PlaceKind.CITY) runCatching { g.search.nearestAddress(d.location, 120.0) }.getOrNull() else null) } ?: to
                     val info = s.routeInfos[route.mode]
                     val rb = fr.navgps.app.roadbook.RoadbookBuilder.build(
                         route, info, here, to,
@@ -630,6 +657,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                             fr.navgps.app.roadbook.RoadbookStop(p.name, p.location, p.kind == PlaceKind.CITY, x?.pauseMinutes ?: 0, x?.purpose.orEmpty(), x?.place ?: p.detail) },
                         tollRate = set.tollRatePerKm.toDouble(), dangerZones = set.dangerZones,
                         fuel = fuelSummary(route, set.vehicle, s.fuelQuote),
+                        fromAddress = fromAddress, toAddress = toAddress,
+                        parking = s.parking, parkingOptions = s.parkingOptions,
                     )
                     val bytes = fr.navgps.app.roadbook.RoadbookPdf.render(rb)
                     val name = fr.navgps.app.roadbook.RoadbookExport.fileName(here, to, "pdf")
@@ -796,10 +825,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
             ok.forEach { (m, r) -> computeInfo(m, r) }
             if (ok.containsKey(TravelMode.CAR)) loadFuelQuote(from)
+            if (first0 == TravelMode.CAR || ok.containsKey(TravelMode.CAR)) loadParkings()
             // Départ demandé avec des arrêts : on part dès que l'itinéraire qui les dessert est prêt
             _state.value.pendingStart?.let { sim ->
                 _state.update { it.copy(pendingStart = null) }
-                if (ok.containsKey(TravelMode.CAR)) { _state.update { it.copy(mode = TravelMode.CAR) }; startNavigation(sim); return@launch }
+                if (ok.containsKey(TravelMode.CAR)) { _state.update { it.copy(mode = TravelMode.CAR) }; requestStart(sim); return@launch }
             }
             val first = ok[TravelMode.CAR] ?: return@launch
             // Puis, sans faire attendre, les autres itinéraires voiture à proposer (comme Maps)
@@ -974,12 +1004,71 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun requestStart(simulate: Boolean) {
         val s = _state.value
+        // D'abord, pour une destination en ville : où se garer ? (une fois par trajet)
+        if (s.route?.mode == TravelMode.CAR && !s.parkingAsked && s.selected?.category != fr.navgps.app.search.PoiCategory.PARKING) {
+            val target = s.finalDestination ?: s.selected
+            val ready = target != null && s.parkingFor == target.location && !s.parkingLoading
+            if (!ready || s.parkingOptions.isNotEmpty()) {
+                _state.update { it.copy(parkingAsk = simulate) }
+                if (!ready && !s.parkingLoading) loadParkings()
+                return
+            }
+        }
         val route = s.route
         val info = route?.let { s.routeInfos[it.mode] }
         val worth = route != null && route.mode == TravelMode.CAR && route.distanceMeters > 30_000 && info != null && info.hasPoiData &&
             (info.fuel.isNotEmpty() || info.areas.isNotEmpty() || info.chargingOnRoute.isNotEmpty() || info.nearbyCharging.isNotEmpty())
         if (!worth || s.stopsAsked) { startNavigation(simulate); return }
         _state.update { it.copy(stopAsk = simulate) }
+    }
+
+    /**
+     * Parkings les plus proches de la destination (à pied), calculés en arrière-plan dès que l'itinéraire voiture
+     * est prêt : proposés au départ, et affichés dans Infos du trajet et le carnet de route.
+     */
+    private fun loadParkings() {
+        val s0 = _state.value
+        val target = s0.finalDestination ?: s0.selected ?: return
+        if (s0.parkingFor == target.location && (s0.parkingLoading || s0.parkingOptions.isNotEmpty() || s0.parkingAsked)) return
+        if (target.category == fr.navgps.app.search.PoiCategory.PARKING) return
+        _state.update { it.copy(parkingLoading = true, parkingFor = target.location) }
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.Default) {
+                runCatching {
+                    val cands = g.search.nearby(fr.navgps.app.search.PoiCategory.PARKING, target.location, fr.navgps.app.routing.ParkingPicker.RADIUS, 40)
+                        .map { fr.navgps.app.routing.ParkingPicker.Candidate(it.name, it.detail, it.location) }
+                    fr.navgps.app.routing.ParkingPicker.pick(target.location, cands,
+                        address = { c -> runCatching { g.search.nearestAddress(c.location, 120.0) }.getOrNull()
+                            ?: c.detail.substringAfter(" · ", c.detail) },
+                        walk = { p -> (runCatching { g.router.route(p, target.location, TravelMode.FOOT) }.getOrNull() as? RouteResult.Success)
+                            ?.route?.let { it.distanceMeters to it.durationMillis } })
+                }.getOrDefault(emptyList())
+            }
+            if (_state.value.parkingFor != target.location) return@launch
+            _state.update { it.copy(parkingOptions = list, parkingLoading = false) }
+            // Le départ attendait la liste : rien à proposer, on continue
+            _state.value.parkingAsk?.let { sim -> if (list.isEmpty()) { _state.update { it.copy(parkingAsk = null, parkingAsked = true) }; requestStart(sim) } }
+        }
+    }
+
+    /** « Garder ma destination » : pas de parking, on continue le départ. */
+    fun skipParking() {
+        val sim = _state.value.parkingAsk ?: false
+        _state.update { it.copy(parkingAsk = null, parkingAsked = true) }
+        requestStart(sim)
+    }
+
+    fun dismissParking() = _state.update { it.copy(parkingAsk = null) }
+
+    /** Parking choisi : il devient la destination (la destination d'origine est gardée pour la fin à pied). */
+    fun chooseParking(p: fr.navgps.app.routing.ParkingSpot) {
+        val sim = _state.value.parkingAsk ?: false
+        _state.update { s ->
+            s.copy(finalDestination = s.finalDestination ?: s.selected, parking = p, parkingAsk = null, parkingAsked = true,
+                selected = Place(p.name, p.address, PlaceKind.POI, fr.navgps.app.search.PoiCategory.PARKING, p.location),
+                favoriteId = null, pendingStart = sim)
+        }
+        computeRoutes(keepMode = true)
     }
 
     /** « Pas d'arrêt » : départ immédiat. */
@@ -1059,7 +1148,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun clearTrip() {
         routeGen++
         stopNavigation()
-        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null, favoriteId = null) }
+        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null, favoriteId = null, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null) }
     }
 
     fun setFollowing(f: Boolean) = _state.update { it.copy(following = f) }

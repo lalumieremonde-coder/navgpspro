@@ -452,6 +452,13 @@ fun MapScreen(
             tollRate = settings.tollRatePerKm.toDouble(),
             onExport = { showExport = true },
             onOpenRegions = { showInfo = false; onOpenRegions() }, onDismiss = { showInfo = false },
+            parkingOptions = state.parkingOptions, parking = state.parking, finalDestination = state.finalDestination?.name,
+        )
+        // Avant le départ, destination en ville : où se garer ?
+        if (state.parkingAsk != null) ParkingDialog(
+            destination = (state.finalDestination ?: state.selected)?.name ?: "la destination",
+            options = state.parkingOptions, loading = state.parkingLoading,
+            onChoose = vm::chooseParking, onKeep = vm::skipParking, onDismiss = vm::dismissParking,
         )
         if (showExport) RoadbookExportDialog(state.exporting, state.exported, state.exportError,
             onExport = { vm.exportRoadbook() }, onDismiss = { showExport = false; vm.dismissExport() })

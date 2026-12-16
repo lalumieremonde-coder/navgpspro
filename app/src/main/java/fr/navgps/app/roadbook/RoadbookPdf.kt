@@ -52,6 +52,11 @@ object RoadbookPdf {
         legend(c)
         section(c, "Feuille de route", "${rb.entries.count { it.kind == EntryKind.MANEUVER || it.kind == EntryKind.DEPART }} consignes")
         for (e in rb.entries) row(c, e, full = true)
+        if (rb.parkings.isNotEmpty()) {
+            section(c, "Stationnement", "${rb.parkings.size}")
+            paragraph(c, rb.parkingIntro, 10.0, INK)
+            for (e in rb.parkings) paragraph(c, "• ${e.title} — ${e.detail}", 10.0, INK)
+        }
         if (rb.tolls.isNotEmpty()) {
             section(c, "Péages", "${rb.tolls.size}")
             for (e in rb.tolls) row(c, e, full = false)
