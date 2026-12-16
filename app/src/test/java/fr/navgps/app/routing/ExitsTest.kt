@@ -60,7 +60,7 @@ class ExitsTest {
         val now = java.util.Calendar.getInstance().apply { set(2026, 11, 14, 10, 20, 0) }.timeInMillis
         val s = InstructionPhrases().start(r, null, 0.0, "2 Rue Hermès à Ramonville-Saint-Agne", now)
         println(s)
-        assertEquals("C'est parti vers 2 Rue Hermès à Ramonville-Saint-Agne. Trajet de 80 kilomètres, environ 1 heure, arrivée prévue vers 11 h 20.", s)
+        assertEquals("C'est parti vers 2 Rue Hermès à Ramonville-Saint-Agne. Trajet de 80 kilomètres, environ 1 heure, arrivée prévue vers 11 heures 20.", s)
     }
 
     @Test fun carDurationsAreLonger() {

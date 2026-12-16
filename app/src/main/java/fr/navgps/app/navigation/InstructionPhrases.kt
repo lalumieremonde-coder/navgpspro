@@ -84,12 +84,21 @@ class InstructionPhrases {
             }
             ManeuverType.UTURN -> "faites demi-tour dès que possible"
             ManeuverType.ROUNDABOUT ->
-                if (m.exitNumber > 0) "au rond-point, prenez la ${ordinal(m.exitNumber)} sortie$street"
+                if (m.exitNumber > 0) "au rond-point, prenez la ${ordinal(m.exitNumber)} sortie${roundaboutSide(m.turnAngle).let { if (it.isNotEmpty() && street != ".") "$it," else it }}$street"
                 else "prenez le rond-point$street"
             ManeuverType.LEAVE_ROUNDABOUT -> "quittez le rond-point$street"
             ManeuverType.VIA -> "vous atteignez votre étape"
             ManeuverType.ARRIVE -> "vous êtes arrivé"
         }
+    }
+
+    /** Sens réel de la sortie du rond-point : « en face », « à droite », « à gauche ». */
+    private fun roundaboutSide(angle: Int?): String = when {
+        angle == null -> ""
+        angle in -45..45 -> ", en face"
+        angle > 150 || angle < -150 -> ", pour faire demi-tour"
+        angle > 0 -> ", à droite"
+        else -> ", à gauche"
     }
 
     private fun streetSuffix(name: String): String {
@@ -126,6 +135,32 @@ class InstructionPhrases {
 }
 
 object SpeechText {
+    private val units = listOf(
+        // « 8h30 », « 8 h 30 », « 14h » -> heures
+        Regex("\\b(\\d{1,2}) ?h ?(\\d{2})\\b") to { m: MatchResult -> hourWords(m.groupValues[1]) + " " + m.groupValues[2].trimStart('0').ifEmpty { "" } },
+        Regex("\\b(\\d{1,2}) ?h\\b") to { m: MatchResult -> hourWords(m.groupValues[1]) },
+        Regex("(\\d) ?km/h\\b") to { m: MatchResult -> "${m.groupValues[1]} kilomètres heure" },
+        Regex("(\\d) ?km\\b") to { m: MatchResult -> "${m.groupValues[1]} kilomètres" },
+        Regex("(\\d) ?kW\\b") to { m: MatchResult -> "${m.groupValues[1]} kilowatts" },
+        Regex("(\\d) ?min\\b") to { m: MatchResult -> "${m.groupValues[1]} minutes" },
+        Regex("(\\d) ?m\\b") to { m: MatchResult -> "${m.groupValues[1]} mètres" },
+        Regex("(\\d) ?€") to { m: MatchResult -> "${m.groupValues[1]} euros" },
+        Regex("(\\d) ?%") to { m: MatchResult -> "${m.groupValues[1]} pour cent" },
+        Regex("\\bN° ?") to { _: MatchResult -> "numéro " },
+    )
+
+    private fun hourWords(h: String): String {
+        val n = h.toIntOrNull() ?: return "$h heures"
+        return if (n == 0) "minuit" else "$n heure${if (n > 1) "s" else ""}"
+    }
+
+    /** Texte prêt à être lu : unités et abréviations en toutes lettres (« 8 h 30 » -> « 8 heures 30 », « 5 km » -> « 5 kilomètres »). */
+    fun forSpeech(text: String): String {
+        var r = text
+        for ((re, f) in units) r = re.replace(r) { f(it) }
+        return r.replace(Regex(" {2,}"), " ").replace(" .", ".").replace(" ,", ",")
+    }
+
     private val abbreviations = listOf(
         "Av." to "Avenue", "Bd" to "Boulevard", "Bld" to "Boulevard", "Ch." to "Chemin",
         "Pl." to "Place", "Rte" to "Route", "St " to "Saint ", "Ste " to "Sainte ", "Imp." to "Impasse",
@@ -178,7 +213,9 @@ object Format {
         val c = java.util.Calendar.getInstance().apply { timeInMillis = epochMillis }
         val h = c.get(java.util.Calendar.HOUR_OF_DAY)
         val m = c.get(java.util.Calendar.MINUTE)
-        return if (m == 0) "$h heure${if (h > 1) "s" else ""}" else "$h h ${"%02d".format(m)}"
+        // Toujours en toutes lettres : la voix lisait « 8 h 30 » comme « 8 H 30 »
+        val hours = if (h == 0) "minuit" else "$h heure${if (h > 1) "s" else ""}"
+        return if (m == 0) hours else "$hours $m"
     }
 
     fun durationShort(ms: Long): String {

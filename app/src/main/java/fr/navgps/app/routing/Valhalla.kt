@@ -221,12 +221,17 @@ object ValhallaJson {
             var street = names(m)
             var text = m.optString("instruction")
             var exit = 0
+            var angle: Int? = null
             if (t == 26) {
                 exit = m.optInt("roundabout_exit_count", 0)
                 // La sortie du rond-point (type 27) suit : on n'annonce qu'une manœuvre, avec le nom de la route de sortie
                 val next = raw.getOrNull(i + 1)?.second
                 if (next != null && next.optInt("type") == 27) {
                     names(next).takeIf { it.isNotEmpty() }?.let { street = it }
+                    // Sens de la sortie (pictogramme fidèle : en face, à droite, à gauche…)
+                    if (m.has("bearing_before") && next.has("bearing_after")) {
+                        angle = (((next.optInt("bearing_after") - m.optInt("bearing_before")) % 360 + 540) % 360) - 180
+                    }
                     i++
                 }
                 type = ManeuverType.ROUNDABOUT
@@ -247,7 +252,7 @@ object ValhallaJson {
                     if (extra != null) dest = ((dest?.split(" · ") ?: emptyList()) + extra.split(" · ")).distinct().take(5).joinToString(" · ")
                 }
             }
-            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = dest, exitRef = exitNumber(sign))
+            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = dest, exitRef = exitNumber(sign), turnAngle = angle)
             i++
         }
         if (maneuvers.isEmpty() || maneuvers.last().type != ManeuverType.ARRIVE) {

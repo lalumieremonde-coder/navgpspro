@@ -781,7 +781,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 for (m in others) {
                     val r = await(job(m))
-                    if (gen != routeGen || _state.value.screen != Screen.ROUTE_PREVIEW && _state.value.screen != Screen.NAVIGATION) return@launch
+                    // Pas pendant le guidage : le téléphone garde toute sa puissance pour suivre la voiture
+                    if (gen != routeGen || _state.value.screen != Screen.ROUTE_PREVIEW) {
+                        if (gen == routeGen) _state.update { s -> s.copy(modesLoading = emptySet()) }
+                        return@launch
+                    }
                     val route = (r as? RouteResult.Success)?.route?.let { withPauses(it) }
                     _state.update { s -> s.copy(routes = if (route != null) s.routes + (m to route) else s.routes, modesLoading = s.modesLoading - m) }
                     if (route != null) {

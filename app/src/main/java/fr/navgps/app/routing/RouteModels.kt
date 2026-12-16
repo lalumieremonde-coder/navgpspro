@@ -38,6 +38,8 @@ data class Maneuver(
     val destination: String? = null,
     /** numéro de la sortie sur le panneau (« 19 »), si connu */
     val exitRef: String? = null,
+    /** Rond-point : angle de la sortie par rapport à l'entrée (degrés, 0 = en face, + = à droite, - = à gauche). */
+    val turnAngle: Int? = null,
 )
 
 @kotlinx.serialization.Serializable
