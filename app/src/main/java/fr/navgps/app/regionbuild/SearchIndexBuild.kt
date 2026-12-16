@@ -251,13 +251,41 @@ class SearchIndexBuild(
 
         private val IGNORED_HW = setOf("bus_stop", "platform", "proposed", "construction")
         /** Version de l'index (table meta) : 2 = lieux publics, enseignement, entreprises, grands sites. */
-        const val VERSION = 2
+        const val VERSION = 3 // 3 = parkings décrits (payant/gratuit, souterrain, à étages, en voirie, privé)
         private val POI_WAY_KEYS = listOf("building", "amenity", "tourism", "leisure", "historic", "shop", "office", "craft", "healthcare", "aeroway", "man_made", "natural")
         private val KEEP_KEYS = listOf("name", "name:fr", "place", "addr:housenumber", "addr:street", "addr:city", "addr:postcode",
             "postal_code", "amenity", "tourism", "historic", "shop", "leisure", "railway", "highway", "office", "craft", "healthcare",
-            "aeroway", "man_made", "natural", "brand", "operator", "alt_name", "official_name", "short_name", "building", "sport")
+            "aeroway", "man_made", "natural", "brand", "operator", "alt_name", "official_name", "short_name", "building", "sport",
+            // Parkings : payant ou gratuit, souterrain, à étages, en plein air, en bordure de rue, accès
+            "fee", "parking", "covered", "access")
 
-        private fun labelFor(c: Pair<String, String>, t: Map<String, String>): String = LABELS[c.second] ?: when {
+        /**
+         * « Parking souterrain, payant », « Parking en plein air, gratuit », « Parking privé »… d'après les étiquettes OSM
+         * parking=*, covered=*, fee=*, access=*. Le téléphone relit ces mots (ParkingPicker.describe).
+         */
+        fun parkingLabel(t: Map<String, String>): String {
+            val kind = when (t["parking"]) {
+                "underground" -> "souterrain"
+                "multi-storey" -> "à étages"
+                "rooftop" -> "sur le toit"
+                "surface" -> if (t["covered"] == "yes") "couvert" else "en plein air"
+                "street_side", "lane", "on_street", "layby" -> "en bordure de rue"
+                "carports", "garage_boxes" -> "couvert"
+                else -> if (t["covered"] == "yes") "couvert" else null
+            }
+            val fee = t["fee"]?.lowercase()
+            val price = when {
+                fee == null -> null
+                fee == "no" -> "gratuit"
+                fee == "yes" || fee.startsWith("mo-") || fee.contains(":") -> "payant"
+                else -> null
+            }
+            val access = when (t["access"]) { "private", "no" -> "privé"; "customers" -> "réservé aux clients"; else -> null }
+            return listOfNotNull("Parking" + (kind?.let { " $it" } ?: ""), access, price).joinToString(", ")
+        }
+
+        private fun labelFor(c: Pair<String, String>, t: Map<String, String>): String =
+            if (c.second == "parking") parkingLabel(t) else LABELS[c.second] ?: when {
             c.first == "shop" -> "Commerce"
             c.first == "business" && t.containsKey("craft") -> "Artisan"
             c.first == "business" -> "Entreprise"

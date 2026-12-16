@@ -129,7 +129,7 @@ object RoadbookBuilder {
         val entries = ArrayList<Entry>()
         // Arrivée : au parking choisi, puis la fin à pied
         fun arrival(at: Double, clock: String) = if (parking != null)
-            Entry(EntryKind.ARRIVE, Glyph.FLAG, at, clock, "Arrivée au parking : ${parking.name}",
+            Entry(EntryKind.ARRIVE, Glyph.FLAG, at, clock, "Arrivée au parking : ${parking.name}" + (parking.info.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
                 "puis ${fmtDist(parking.walkMeters)} à pied (${fmtDuration(parking.walkMillis)}) jusqu'à $to")
         else Entry(EntryKind.ARRIVE, Glyph.FLAG, at, clock, "Arrivée : $to", toAddress.takeIf { it.isNotBlank() && it != to } ?: "")
 
@@ -257,7 +257,7 @@ object RoadbookBuilder {
             },
             parkings = (listOfNotNull(parking) + parkingOptions.filter { it.location != parking?.location }).map { p ->
                 Entry(EntryKind.STOP, Glyph.PIN, 0.0, "", (if (p == parking) "Choisi · " else "") + p.name,
-                    listOf(p.address, "${fmtDist(p.walkMeters)} à pied · ${fmtDuration(p.walkMillis)}").filter { it.isNotBlank() }.joinToString(" · "))
+                    listOf(p.info, p.address, "${fmtDist(p.walkMeters)} à pied · ${fmtDuration(p.walkMillis)}").filter { it.isNotBlank() }.joinToString(" · "))
             },
         )
     }

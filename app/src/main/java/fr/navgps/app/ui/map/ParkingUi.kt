@@ -80,6 +80,9 @@ fun ParkingRow(p: ParkingSpot, modifier: Modifier = Modifier, chosen: Boolean = 
         Column(Modifier.weight(1f)) {
             Text(p.name + if (chosen) " · choisi" else "", color = NavColors.Text, style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Souterrain / à étages / en plein air / en bordure de rue, payant ou gratuit (si la carte le précise)
+            Text(p.info.ifBlank { "Type et tarif non renseignés" }, color = if (p.info.isBlank()) NavColors.TextDim else NavColors.Amber,
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (p.address.isNotBlank()) Text(p.address, color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, tint = NavColors.Cyan, modifier = Modifier.size(18.dp))
