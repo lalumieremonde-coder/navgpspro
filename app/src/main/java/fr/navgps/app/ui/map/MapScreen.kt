@@ -320,9 +320,13 @@ fun MapScreen(
         }
 
         // Boutons flottants
-        if (state.screen == Screen.BROWSE || state.screen == Screen.NAVIGATION) {
+        // En navigation : tout en bas à droite, juste au-dessus du bandeau du bas, pour ne pas cacher les panneaux latéraux
+        val navFabs = state.screen == Screen.NAVIGATION
+        if (state.screen == Screen.BROWSE || navFabs) {
+            val sheetDp = with(androidx.compose.ui.platform.LocalDensity.current) { sheetPx.toDp() }
             MapFabs(
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
+                modifier = if (navFabs) Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 14.dp, bottom = sheetDp + 22.dp)
+                    else Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
                 following = state.following,
                 map3d = settings.map3d,
                 showRegions = state.screen == Screen.BROWSE,
