@@ -183,7 +183,8 @@ class NavigationEngine(
         val nextIdx = route.maneuvers.indexOfFirst { it.atMeters > along + 2 && it.type != ManeuverType.DEPART }
         val next = route.maneuvers.getOrNull(nextIdx)
         val then = if (nextIdx >= 0) route.maneuvers.getOrNull(nextIdx + 1) else null
-        val distToNext = next?.let { (it.atMeters - along).coerceAtLeast(0.0) } ?: remaining
+        // Arrivée : même valeur que le reste du trajet (panneau du haut = barre du bas)
+        val distToNext = next?.takeIf { it.type != ManeuverType.ARRIVE }?.let { (it.atMeters - along).coerceAtLeast(0.0) } ?: remaining
 
         // 3) Annonces vocales
         if (!startAnnounced) {

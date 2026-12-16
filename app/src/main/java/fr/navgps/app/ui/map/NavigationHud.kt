@@ -155,7 +155,9 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
                 Modifier.fillMaxWidth().background(NavGreenDark).padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Puis", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                // « Puis 30 m » : distance entre la prochaine manœuvre et la suivante
+                val gap = next?.let { (then.atMeters - it.atMeters).coerceAtLeast(0.0) }
+                Text(if (gap != null) "Puis ${Format.distanceShort(gap)}" else "Puis", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))
                 val ta = then.turnAngle
                 if (then.type == ManeuverType.ROUNDABOUT && ta != null) fr.navgps.app.ui.components.RoundaboutIcon(ta, Modifier.size(32.dp))
