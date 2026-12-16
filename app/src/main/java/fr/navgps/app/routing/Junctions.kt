@@ -116,7 +116,9 @@ object JunctionEnricher {
                         // le tronçon doit arriver AU carrefour (sa fin est proche du point de manœuvre, sur l'itinéraire)
                         .minByOrNull { Geo.distance(LatLon(it.lat, it.lon), m.location) }
                         ?.let { LaneLogic.select(it.value, m.type) }
-                m.copy(destination = dest ?: m.destination, lanes = lanes ?: m.lanes)
+                // Le panneau de Valhalla est celui de l'arête empruntée : il prime. Celui de la base, cherché autour du point,
+                // peut être celui de la branche voisine quand les deux partent presque dans le même sens (sortie / autoroute).
+                m.copy(destination = m.destination ?: dest, lanes = lanes ?: m.lanes)
             }.getOrDefault(m)
         }
     }

@@ -141,7 +141,8 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
             val regionId = regionsAlong(t.points, cumul, ds)
             val enriched = junctionsFor(regionId)?.let { j -> runCatching { JunctionEnricher.enrich(t.points, cumul, t.maneuvers, j) }.getOrNull() } ?: t.maneuvers
             Raw(Route(mode, t.points, cumul, t.distanceMeters, duration, enriched, regionId,
-                roadClasses = rc, maxSpeeds = ms, times = tm, mainRoads = useMain), edges.map { it.id }.toLongArray())
+                roadClasses = rc, maxSpeeds = ms, times = tm, mainRoads = useMain,
+                signals = ValhallaJson.signals(cumul, edges)), edges.map { it.id }.toLongArray())
         }
     }
 

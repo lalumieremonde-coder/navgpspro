@@ -22,12 +22,14 @@ class MultiRegionPlanner private constructor() {
             val pts = ArrayList<LatLon>()
             val man = ArrayList<Maneuver>()
             val rc = ArrayList<Span>(); val ms = ArrayList<Span>(); val tm = ArrayList<Span>()
+            val sig = ArrayList<Double>()
             var dist = 0.0; var time = 0L
             for ((k, r) in legs.withIndex()) {
                 val shift = if (k == 0) 0 else pts.size - 1
                 if (k == 0) pts += r.points else pts += r.points.drop(1)
                 fun sh(s: List<Span>, to: MutableList<Span>) = s.forEach { to += it.copy(first = it.first + shift, last = it.last + shift) }
                 sh(r.roadClasses, rc); sh(r.maxSpeeds, ms); sh(r.times, tm)
+                r.signals.forEach { sig += it + dist }
                 for (m in r.maneuvers) {
                     if (k > 0 && m.type == ManeuverType.DEPART) continue
                     if (k < legs.size - 1 && m.type == ManeuverType.ARRIVE) {
@@ -40,7 +42,7 @@ class MultiRegionPlanner private constructor() {
             }
             val ids = legs.flatMap { regionsOf(it.regionId) }.distinct()
             return Route(legs[0].mode, pts, Geo.cumulative(pts), dist, time, man,
-                MULTI + ids.joinToString(","), roadClasses = rc, maxSpeeds = ms, times = tm, mainRoads = legs.all { it.mainRoads })
+                MULTI + ids.joinToString(","), roadClasses = rc, maxSpeeds = ms, times = tm, mainRoads = legs.all { it.mainRoads }, signals = sig)
         }
     }
 }

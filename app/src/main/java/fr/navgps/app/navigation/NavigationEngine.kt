@@ -133,7 +133,7 @@ class NavigationEngine(
         lastSegment = cumul.indexOfFirst { it > lastAlong }.let { if (it <= 0) 0 else it - 1 }
         offRouteCount = 0
         spoken.clear(); longAnnounced.clear()
-        route.maneuvers.forEachIndexed { i, m -> if (m.atMeters <= lastAlong + 2) { spoken[i] = mutableSetOf(0, 1, 2); longAnnounced += i } }
+        route.maneuvers.forEachIndexed { i, m -> if (m.atMeters <= lastAlong + 2) { spoken[i] = mutableSetOf(ALL_DONE); longAnnounced += i } }
         arrivedAnnounced = false
         startAnnounced = true
         cameraAnnounced.clear(); zoneAnnounced.clear()
@@ -206,8 +206,8 @@ class NavigationEngine(
                 longAnnounced += nextIdx
                 // La première consigne vient d'être dite : ne pas la répéter aussitôt
                 val done = spoken.getOrPut(nextIdx) { mutableSetOf() }
-                done += 0
-                if (distToNext < (if (mode == TravelMode.CAR) 400.0 else 80.0)) done += 1
+                done += 2000
+                FAR_MARKS.filter { it >= distToNext }.forEach { done += it.toInt() }
             }
         }
         val arrived = remaining < (if (mode == TravelMode.CAR) 25.0 else 12.0)
@@ -321,37 +321,80 @@ class NavigationEngine(
         )
     }
 
-    /** Paliers d'annonce : 0 = lointain, 1 = préparation, 2 = imminent. */
+    /**
+     * Paliers d'annonce, du plus lointain au plus proche ; le dernier est l'annonce immédiate.
+     * Sur voie rapide : 2 km, 1 km, 400 m puis 8 s avant (les sorties doivent être connues tôt).
+     */
+    private fun stages(speedMps: Double): List<Double> = when (mode) {
+        TravelMode.CAR -> if (speedMps > 22) listOf(2000.0, 1000.0, 400.0, max(40.0, speedMps * 8))
+            else listOf(1000.0, 300.0, max(40.0, speedMps * 6))
+        TravelMode.BIKE -> listOf(300.0, 100.0, max(20.0, speedMps * 4))
+        else -> listOf(200.0, 60.0, 15.0)
+    }
+
+    /**
+     * Deux manœuvres rapprochées (sortie puis fourche 100 m plus loin) : la seconde est annoncée avec la première,
+     * dès la première annonce, sinon on ne l'entend qu'une fois engagé dans la bretelle.
+     */
+    private fun chainGap(speedMps: Double): Double = when (mode) {
+        TravelMode.CAR -> max(200.0, speedMps * 10)
+        TravelMode.BIKE -> 60.0
+        else -> 30.0
+    }
+
+    /**
+     * Repère des feux tricolores pour un changement de direction : « au feu », « au deuxième feu »,
+     * « après le feu ». Rien au-delà de trois feux (on ne les compte pas à l'oreille).
+     */
+    internal fun signalHint(m: Maneuver, along: Double): String? {
+        if (mode == TravelMode.FOOT || m.type !in SIGNAL_TURNS) return null
+        val sig = route.signals
+        if (sig.isEmpty()) return null
+        val atTurn = sig.any { kotlin.math.abs(it - m.atMeters) <= 30 }
+        val before = sig.filter { it > along + 5 && it < m.atMeters - 30 }
+        return if (atTurn) when (before.size) {
+            0 -> "au feu"; 1 -> "au deuxième feu"; 2 -> "au troisième feu"; else -> null
+        } else when {
+            before.isEmpty() || m.atMeters - before.last() > 250 -> null
+            before.size == 1 -> "après le feu"
+            before.size == 2 -> "après le deuxième feu"
+            else -> null
+        }
+    }
+
     private fun announce(
         idx: Int, m: Maneuver, then: Maneuver?, dist: Double, speedMps: Double, emit: (NavEvent) -> Unit,
     ) {
         val done = spoken.getOrPut(idx) { mutableSetOf() }
-        val thresholds = if (mode == TravelMode.CAR) {
-            val fast = speedMps > 22 // > ~80 km/h
-            Triple(if (fast) 2000.0 else 1000.0, if (fast) 800.0 else 300.0, max(40.0, speedMps * 6))
-        } else if (mode == TravelMode.BIKE) {
-            Triple(300.0, 100.0, max(20.0, speedMps * 4))
-        } else {
-            Triple(200.0, 60.0, 15.0)
-        }
-        val stage = when {
-            dist <= thresholds.third -> 2
-            dist <= thresholds.second -> 1
-            dist <= thresholds.first -> 0
-            else -> -1
-        }
-        if (stage < 0 || stage in done) return
-        if (m.type == ManeuverType.ARRIVE && stage == 0) { done += 0; return }
+        if (ALL_DONE in done) return
+        val marks = stages(speedMps)
+        val last = marks.size - 1
+        var stage = -1
+        for (k in marks.indices) if (dist <= marks[k]) stage = k
+        // Paliers repérés par leur distance (la liste change avec la vitesse) ; l'annonce immédiate par IMMEDIATE
+        fun key(k: Int) = if (k == last) IMMEDIATE else marks[k].toInt()
+        if (stage < 0 || key(stage) in done) return
+        if (m.type == ManeuverType.ARRIVE && stage < last) { done += key(stage); return }
         // Ne pas annoncer un palier plus lointain si on est déjà plus près
-        done.addAll(0..stage)
+        for (k in 0..stage) done += key(k)
+        FAR_MARKS.filter { it >= dist }.forEach { done += it.toInt() }
         // Pas d'annonce « lointaine » pour une manœuvre très proche du départ de la précédente
-        if (stage == 0 && dist < thresholds.second * 1.2) return
-        val chained = then != null && (then.atMeters - m.atMeters) < (if (mode == TravelMode.CAR) 120 else 30)
-        val text = when (stage) {
-            2 -> phrases.now(m, if (chained) then else null)
-            1 -> phrases.inDistance(m, dist, withLanes = laneVoice)
-            else -> phrases.inDistance(m, dist)
-        }
-        emit(NavEvent.Speak(text, urgent = stage == 2))
+        if (stage == 0 && dist < marks[1] * 1.2) return
+        val chained = then?.takeIf { it.type != ManeuverType.ARRIVE && it.type != ManeuverType.VIA && it.atMeters - m.atMeters < chainGap(speedMps) }
+        val hint = signalHint(m, alongMeters)
+        val text = if (stage == last) phrases.now(m, chained, hint)
+            else phrases.inDistance(m, dist, withLanes = laneVoice && stage > 0, then = chained, landmark = hint)
+        emit(NavEvent.Speak(text, urgent = stage == last))
+    }
+
+    companion object {
+        private const val IMMEDIATE = -1
+        private const val ALL_DONE = -2
+        /** Toutes les distances d'annonce possibles (voiture, vélo, piéton). */
+        private val FAR_MARKS = listOf(2000.0, 1000.0, 400.0, 300.0, 200.0, 100.0, 60.0)
+        private val SIGNAL_TURNS = setOf(
+            ManeuverType.LEFT, ManeuverType.RIGHT, ManeuverType.SLIGHT_LEFT, ManeuverType.SLIGHT_RIGHT,
+            ManeuverType.SHARP_LEFT, ManeuverType.SHARP_RIGHT, ManeuverType.KEEP_LEFT, ManeuverType.KEEP_RIGHT, ManeuverType.UTURN,
+        )
     }
 }

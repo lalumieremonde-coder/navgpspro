@@ -61,6 +61,8 @@ data class Route(
     val label: String = "",
     /** Arrêts prévus (plein, recharge, pause) : leur durée est comprise dans [durationMillis]. */
     val pauses: List<RoutePause> = emptyList(),
+    /** Feux tricolores sur l'itinéraire (distance depuis le départ, m, croissante). */
+    val signals: List<Double> = emptyList(),
 ) {
     /** Durée totale des arrêts prévus. */
     val pauseMillis: Long get() = pauses.sumOf { it.millis }

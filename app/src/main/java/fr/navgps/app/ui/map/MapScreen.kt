@@ -186,6 +186,12 @@ fun MapScreen(
                 else -> null
             }
             LaunchedEffect(c, routeLine) { c.showRoute(routeLine) }
+            // Feux tricolores de l'itinéraire (aperçu et navigation)
+            val signalRoute = if (state.screen == Screen.NAVIGATION || state.screen == Screen.ROUTE_PREVIEW) state.route else null
+            LaunchedEffect(c, signalRoute, darkMap, regions) {
+                kotlinx.coroutines.delay(300) // après un changement de style, la source est recréée vide
+                c.showSignals(signalRoute?.let { r -> r.signals.map { d -> fr.navgps.app.core.Geo.pointAt(r.points, r.cumulative, d) } } ?: emptyList())
+            }
             // Aperçu : autres itinéraires voiture proposés (ou l'itinéraire de l'autre mode) ;
             // erreur de route : les deux solutions proposées
             val options = if (state.screen == Screen.ROUTE_PREVIEW && state.carOptions.size > 1 && state.route?.let { r -> state.carOptions.any { it === r } } == true)

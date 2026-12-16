@@ -513,7 +513,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.pickingOrigin) { setOrigin(dest); return }
         if (_state.value.pickingStop) { addStopPlace(dest); return }
         if (!f.fullTrip) { selectPlace(dest); return }
-        val origin = f.origin?.toPlace(here)
+        val cachedTrip = fr.navgps.app.data.TripCache.load(getApplication<android.app.Application>().filesDir, f.id)
+        // Trajet enregistré depuis « Ma position » (versions précédentes) : le départ est celui du calcul mémorisé,
+        // sinon un trajet Albi → Ramonville rouvert à Ramonville partirait… de Ramonville.
+        val origin = f.origin?.toPlace(here) ?: cachedTrip?.start?.let { st ->
+            startPlace(st).also { p -> runCatching { g.places.updateFavorite(f.copy(origin = fr.navgps.app.data.SavedPlace.of(p))) } }
+        }
         val stops = f.stops.map { it.toPlace(here) }
         val extras = f.stopExtras.associate { LatLon(it.lat, it.lon) to StopExtra(it.pauseMinutes, it.purpose, it.place) }
         _state.update { it.copy(origin = origin, selected = dest, selectedAddress = null, mode = f.travelMode ?: it.mode, query = "", results = emptyList(),
@@ -523,7 +528,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         origin?.let { checkCoverage(it, origin = true) }
         // Itinéraires mémorisés avec le favori : rien à recalculer si l'on part du même endroit
         val start = origin?.location ?: currentPosition()
-        val cached = fr.navgps.app.data.TripCache.load(getApplication<android.app.Application>().filesDir, f.id)
+        val cached = cachedTrip
         if (cached != null && start != null && Geo.distance(cached.start, start) < 500) {
             val modes = cached.routes.mapNotNull { (k, r) -> runCatching { TravelMode.valueOf(k) }.getOrNull()?.let { it to r } }.toMap()
             val infos = cached.routeInfos.mapNotNull { (k, r) -> runCatching { TravelMode.valueOf(k) }.getOrNull()?.let { it to r } }.toMap()
@@ -556,15 +561,27 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun saveFavorite(label: String, category: String, fullTrip: Boolean) {
         val s = _state.value
         val p = s.selected ?: return
+        // Trajet complet : le départ est toujours enregistré, même « Ma position » (le lieu où l'on était)
+        val from = if (!fullTrip) null else s.origin ?: (s.routeStart ?: currentPosition())?.let { startPlace(it) }
         val fav = fr.navgps.app.data.Favorite(
             category = category, place = fr.navgps.app.data.SavedPlace.of(p), fullTrip = fullTrip,
-            origin = if (fullTrip) s.origin?.let { fr.navgps.app.data.SavedPlace.of(it) } else null,
+            origin = from?.let { fr.navgps.app.data.SavedPlace.of(it) },
             mode = if (fullTrip) s.mode.name else null, label = label,
             stops = if (fullTrip) s.stops.map { fr.navgps.app.data.SavedPlace.of(it) } else emptyList(),
             stopExtras = if (fullTrip) s.stopExtras.map { (k, v) -> fr.navgps.app.data.SavedStopExtra(k.lat, k.lon, v.pauseMinutes, v.purpose, v.place) } else emptyList(),
         )
         g.places.addFavorite(fav)
         if (fullTrip) { _state.update { it.copy(favoriteId = fav.id) }; persistFavoriteTrip(fav.id) }
+    }
+
+    /** Départ nommé d'après l'adresse (ou la localité) la plus proche. */
+    private fun startPlace(p: LatLon): Place {
+        val addr = runCatching { g.search.nearestAddress(p, 120.0) }.getOrNull()
+        val city = runCatching { g.search.nearestCity(p) }.getOrNull()
+        return Place(name = addr?.substringBefore(", ") ?: city ?: "Point de départ",
+            detail = addr?.substringAfter(", ", "") ?: city.orEmpty(),
+            kind = if (addr != null) fr.navgps.app.search.PlaceKind.ADDRESS else fr.navgps.app.search.PlaceKind.CITY,
+            category = null, location = p)
     }
 
     fun isFavorite(p: Place) = g.places.isFavorite(p)

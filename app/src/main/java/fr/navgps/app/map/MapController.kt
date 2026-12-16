@@ -151,6 +151,8 @@ class MapController(
         s.addSource(GeoJsonSource(S_DEST))
         s.addSource(GeoJsonSource(S_RESULTS))
         s.addSource(GeoJsonSource(S_STOPS))
+        s.addSource(GeoJsonSource(S_SIGNALS))
+        s.addImage(IMG_SIGNAL, signalBitmap())
 
         val below = if (s.getLayer("label-first") != null) "label-first" else null
         fun addBelow(l: org.maplibre.android.style.layers.Layer) =
@@ -200,6 +202,13 @@ class MapController(
             PF.textField(Expression.get("title")), PF.textFont(arrayOf("NotoSans-Bold")), PF.textSize(12f),
             PF.textOffset(arrayOf(0f, 1.3f)), PF.textAnchor(Property.TEXT_ANCHOR_TOP),
             PF.textColor(if (d) "#FFD3A3" else "#9A3412"), PF.textHaloColor(if (d) "#081127" else "#FFFFFF"), PF.textHaloWidth(1.5f), PF.textOptional(true)))
+
+        // Feux tricolores de l'itinéraire (repères, comme sur Maps), visibles en vue rapprochée
+        s.addLayer(SymbolLayer(L_SIGNALS, S_SIGNALS).withProperties(
+            PF.iconImage(IMG_SIGNAL), PF.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            PF.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(13, 0.55f), Expression.stop(16, 0.85f), Expression.stop(18, 1.1f))),
+            PF.iconAllowOverlap(true), PF.iconIgnorePlacement(true)).apply { minZoom = 13f })
 
         // Étapes : pastilles numérotées
         s.addLayer(CircleLayer(L_STOPS, S_STOPS).withProperties(
@@ -414,6 +423,32 @@ class MapController(
         }))
     }
 
+    /** Feux tricolores sur l'itinéraire affiché (vide = aucun). */
+    fun showSignals(points: List<LatLon>) {
+        val src = style?.getSource(S_SIGNALS) as? GeoJsonSource ?: return
+        src.setGeoJson(FeatureCollection.fromFeatures(points.map { p -> Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)) }))
+    }
+
+    /** Petit feu tricolore (boîtier sombre, rouge / orange / vert) dessiné à la densité de l'écran. */
+    private fun signalBitmap(): android.graphics.Bitmap {
+        val dp = context.resources.displayMetrics.density
+        val w = (16 * dp).toInt(); val h = (34 * dp).toInt()
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val box = android.graphics.RectF(1.5f * dp, 1.5f * dp, w - 1.5f * dp, h - 1.5f * dp)
+        paint.color = android.graphics.Color.WHITE
+        cv.drawRoundRect(android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat()), 5 * dp, 5 * dp, paint)
+        paint.color = android.graphics.Color.parseColor("#263238")
+        cv.drawRoundRect(box, 4 * dp, 4 * dp, paint)
+        val r = 3.6f * dp
+        listOf("#F44336", "#FFB300", "#43A047").forEachIndexed { i, c ->
+            paint.color = android.graphics.Color.parseColor(c)
+            cv.drawCircle(w / 2f, box.top + (box.height() / 6f) * (2 * i + 1), r, paint)
+        }
+        return bmp
+    }
+
     fun showResults(places: List<Place>) {
         val src = style?.getSource(S_RESULTS) as? GeoJsonSource ?: return
         src.setGeoJson(FeatureCollection.fromFeatures(places.map { pl ->
@@ -439,6 +474,9 @@ class MapController(
         private const val S_DEST = "nav-destination"
         private const val S_RESULTS = "nav-results"
         private const val S_STOPS = "navgps-stops"
+        private const val S_SIGNALS = "navgps-signals"
+        private const val L_SIGNALS = "navgps-signals"
+        private const val IMG_SIGNAL = "navgps-feu"
         private const val L_STOPS = "navgps-stops"
         private const val L_STOPS_LABEL = "navgps-stops-label"
         private const val L_ALT = "nav-route-alt"

@@ -108,7 +108,7 @@ object ValhallaJson {
         return r.toString()
     }
 
-    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll")
+    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll", "edge.traffic_signal")
 
     fun traceRequest(shape: List<LatLon>, mode: TravelMode, mainRoads: Boolean): String {
         val r = JSONObject()
@@ -307,7 +307,9 @@ object ValhallaJson {
     }
 
     /** Tronçons élémentaires appariés à un itinéraire (trace_attributes). */
-    class Edge(val id: Long, val roadClass: String, val maxSpeed: Int, val lengthM: Double, val speedKmh: Double, val toll: Boolean)
+    class Edge(val id: Long, val roadClass: String, val maxSpeed: Int, val lengthM: Double, val speedKmh: Double, val toll: Boolean,
+               /** Feu tricolore au bout de l'arête (dans le sens du trajet). */
+               val signal: Boolean = false)
 
     fun parseEdges(json: String): List<Edge> {
         val a = JSONObject(json).optJSONArray("edges") ?: return emptyList()
@@ -320,6 +322,7 @@ object ValhallaJson {
                 lengthM = e.optDouble("length", 0.0) * 1000,
                 speedKmh = e.optDouble("speed", 0.0),
                 toll = e.optBoolean("toll", false),
+                signal = e.optBoolean("traffic_signal", false),
             )
         }
     }
@@ -363,6 +366,22 @@ object ValhallaJson {
     fun carFactor(edges: List<Edge>): Double {
         val raw = edges.sumOf { rawMillis(it) }
         return if (raw > 0) edges.sumOf { rawMillis(it) * carTimeFactor(it.roadClass) } / raw else 1.15
+    }
+
+    /**
+     * Feux tricolores de l'itinéraire (distance depuis le départ, m). Un carrefour à feux compte souvent
+     * plusieurs feux (un par voie d'arrivée, chaussées séparées) : ceux à moins de 40 m l'un de l'autre n'en font qu'un.
+     */
+    fun signals(cumul: DoubleArray, edges: List<Edge>): List<Double> {
+        if (edges.isEmpty() || cumul.isEmpty()) return emptyList()
+        val scale = cumul.last() / edges.sumOf { it.lengthM }.coerceAtLeast(1e-6)
+        val out = ArrayList<Double>()
+        var d = 0.0
+        for (e in edges) {
+            d += e.lengthM * scale
+            if (e.signal && (out.isEmpty() || d - out.last() > 40)) out += d
+        }
+        return out
     }
 
     fun spans(points: List<LatLon>, cumul: DoubleArray, edges: List<Edge>, totalMillis: Long,
