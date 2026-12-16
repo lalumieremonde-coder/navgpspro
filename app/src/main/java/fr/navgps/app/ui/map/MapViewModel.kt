@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -203,7 +204,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            queryFlow.debounce(180).collect { q -> runSearch(q) }
+            // collectLatest : une nouvelle saisie annule la recherche précédente (et sa requête SQLite)
+            queryFlow.debounce(180).collectLatest { q -> runSearch(q) }
         }
         g.location.lastKnown()?.let { f -> _state.update { it.copy(location = f.position) } }
     }
@@ -429,7 +431,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun runSearch(q: String) {
         if (fr.navgps.app.search.AddressQuery.isBlankQuery(q)) { _state.update { it.copy(results = emptyList()) }; return }
         val near = _state.value.location
-        val res = withContext(Dispatchers.IO) { g.search.search(q, near) }
+        val signal = android.os.CancellationSignal()
+        val res = kotlinx.coroutines.coroutineScope {
+            val watcher = launch { try { kotlinx.coroutines.awaitCancellation() } finally { signal.cancel() } }
+            try { withContext(Dispatchers.IO) { g.search.search(q, near, signal = signal) } } finally { watcher.cancel() }
+        }
         if (_state.value.query == q) _state.update { it.copy(results = res) }
     }
 

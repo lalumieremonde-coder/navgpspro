@@ -1,6 +1,7 @@
 package fr.navgps.app.search
 
 import android.database.sqlite.SQLiteDatabase
+import android.os.CancellationSignal
 import fr.navgps.app.core.Geo
 import fr.navgps.app.core.LatLon
 import java.io.File
@@ -80,11 +81,18 @@ data class Place(
  */
 class SearchRepository {
     private val dbs = ConcurrentHashMap<String, SQLiteDatabase>()
+    /** Un seul fil, basse priorité : prépare les listes de localités carte après carte. */
+    private val warmer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "villes").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+    }
 
     fun open(regionId: String, file: File) {
         if (dbs.containsKey(regionId) || !file.exists()) return
         runCatching {
-            dbs[regionId] = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            dbs[regionId] = db
+            // Liste des localités préparée tout de suite, en arrière-plan : la première recherche n'attend pas
+            warmer.execute { runCatching { if (dbs[regionId] === db) citiesOf(regionId, db) } }
         }
     }
 
@@ -99,36 +107,38 @@ class SearchRepository {
         dbs.clear()
     }
 
-    fun search(query: String, near: LatLon?, limit: Int = 30): List<Place> {
-        AddressQuery.decode(query)?.let { return searchStructured(it, near, limit) }
+    fun search(query: String, near: LatLon?, limit: Int = 30, signal: CancellationSignal? = null): List<Place> {
+        AddressQuery.decode(query)?.let { return searchStructured(it, near, limit, signal) }
         val tokens = normalize(query).split(' ').filter { it.isNotBlank() }
         if (tokens.isEmpty()) return emptyList()
         // Recherche par préfixe sur chaque mot : « 12 rue vic hug » trouve « 12 Rue Victor Hugo »
         val match = tokens.joinToString(" ") { "${it.replace("\"", "")}*" }
         val out = ArrayList<Place>()
-        for (db in dbs.values) {
-            // Les villes d'abord : sinon « Reims » serait noyé sous les « rue de Reims » de toute la région
-            out += query(db, match, near, "AND p.kind = 'city'", 50)
-            out += query(db, match, near, "", 400)
+        for ((id, db) in dbs) {
+            // Les villes d'abord (liste en mémoire) : sinon « Reims » serait noyé sous les « rue de Reims » de toute la région
+            out += citySearch(id, db, tokens, near, 50)
+            if (signal?.isCanceled == true) return emptyList()
+            out += query(db, match, near, "", 400, signal)
         }
         val qNorm = normalize(query)
         return rank(out, qNorm, near).take(limit)
     }
 
     /** Recherche détaillée : rue (et numéro), ville, pays dans des champs séparés. */
-    fun searchStructured(q: AddressQuery, near: LatLon?, limit: Int = 30): List<Place> {
+    fun searchStructured(q: AddressQuery, near: LatLon?, limit: Int = 30, signal: CancellationSignal? = null): List<Place> {
         val street = normalize(q.street); val city = normalize(q.city)
         if (street.isEmpty() && city.isEmpty()) return emptyList()
         val targets = dbs.filterKeys { id -> q.country.isBlank() || normalize(countryOf(id)).startsWith(normalize(q.country)) ||
             normalize(q.country).startsWith(normalize(countryOf(id))) }.values
         val out = ArrayList<Place>()
         val cityMatch = city.split(' ').filter { it.isNotEmpty() }.joinToString(" ") { "$it*" }
-        for (db in targets) {
+        for ((id, db) in dbs.filterValues { it in targets }) {
             if (street.isEmpty()) {
-                out += query(db, cityMatch, near, "AND p.kind = 'city'", 200)
+                out += citySearch(id, db, city.split(' ').filter { it.isNotEmpty() }, near, 200)
             } else {
                 val m = (street.split(' ') + city.split(' ')).filter { it.isNotEmpty() }.joinToString(" ") { "$it*" }
-                out += query(db, m, near, "AND p.kind != 'city'", 600).filter { p ->
+                if (signal?.isCanceled == true) return emptyList()
+                out += query(db, m, near, "AND p.kind != 'city'", 600, signal).filter { p ->
                     // La ville doit être celle de l'adresse (pas une rue qui porte son nom)
                     city.isEmpty() || cityMatches(normalize(p.detail), city)
                 }
@@ -144,13 +154,14 @@ class SearchRepository {
         return c.all { w -> words.any { it.startsWith(w) } }
     }
 
-    private fun query(db: SQLiteDatabase, match: String, near: LatLon?, extra: String, limit: Int): List<Place> = runCatching {
+    private fun query(db: SQLiteDatabase, match: String, near: LatLon?, extra: String, limit: Int, signal: CancellationSignal?): List<Place> = runCatching {
         val out = ArrayList<Place>()
         db.rawQuery(
             """SELECT p.name, p.detail, p.kind, p.category, p.lat, p.lon
-               FROM places_fts f JOIN places p ON p.id = f.docid
+               FROM places_fts f CROSS JOIN places p ON p.id = f.docid
                WHERE places_fts MATCH ? $extra LIMIT $limit""",
             arrayOf(match),
+            signal, // saisie modifiée : la requête en cours est abandonnée au lieu de bloquer la base
         ).use { c ->
             while (c.moveToNext()) out += row(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getDouble(4), c.getDouble(5), near)
         }
@@ -171,7 +182,11 @@ class SearchRepository {
             )
         )
 
-    private class CityRec(val name: String, val lat: Double, val lon: Double, val rank: Int)
+    private class CityRec(val name: String, val lat: Double, val lon: Double, val rank: Int, val detail: String = "") {
+        /** Nom normalisé (« saint affrique »), pour la recherche par début de mot ; calculé à la première recherche. */
+        val norm: String by lazy(LazyThreadSafetyMode.PUBLICATION) { normalize(name) }
+        fun hasWordStarting(w: String) = norm.startsWith(w) || norm.contains(" $w")
+    }
     private val cityCache = ConcurrentHashMap<String, List<CityRec>>()
 
     private fun citiesOf(id: String, db: SQLiteDatabase): List<CityRec> = cityCache.getOrPut(id) {
@@ -181,7 +196,7 @@ class SearchRepository {
                 while (c.moveToNext()) {
                     val d = c.getString(1) ?: ""
                     out += CityRec(c.getString(0), c.getDouble(2), c.getDouble(3),
-                        if (d.contains("Ville")) 0 else if (d.contains("Village")) 1 else 2)
+                        if (d.contains("Ville")) 0 else if (d.contains("Village")) 1 else 2, d)
                 }
             }
             out as List<CityRec>
@@ -197,6 +212,22 @@ class SearchRepository {
             else doubleArrayOf(cs.minOf { it.lat } - 0.1, cs.maxOf { it.lat } + 0.1, cs.minOf { it.lon } - 0.1, cs.maxOf { it.lon } + 0.1)
         }
         return p.lat in b[0]..b[1] && p.lon in b[2]..b[3]
+    }
+
+    /**
+     * Villes dont le nom contient chaque mot saisi en début de mot (« st aff » ne trouve rien, « saint aff » trouve
+     * Saint-Affrique). En mémoire : instantané, alors que la recherche plein texte filtrée sur les villes devait
+     * parcourir toutes les adresses correspondantes (jusqu'à une minute sur une grande région).
+     */
+    private fun citySearch(id: String, db: SQLiteDatabase, tokens: List<String>, near: LatLon?, limit: Int): List<Place> {
+        val t = tokens.map { normalize(it) }.filter { it.isNotEmpty() }
+        if (t.isEmpty()) return emptyList()
+        return citiesOf(id, db).asSequence()
+            .filter { c -> t.all { w -> c.hasWordStarting(w) } }
+            .sortedWith(compareBy({ c -> if (c.norm == t.joinToString(" ")) 0 else 1 }, { it.rank }))
+            .take(limit)
+            .map { c -> row(c.name, c.detail, "city", null, c.lat, c.lon, near) }
+            .toList()
     }
 
     /**
