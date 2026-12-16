@@ -33,9 +33,10 @@ class InstructionPhrases {
      * « Dans 300 mètres, au feu, tournez à droite sur la rue X. » ; avec [then] (manœuvre toute proche) :
      * « …, puis aussitôt après, prenez la sortie à gauche, direction Ramonville. »
      */
-    fun inDistance(m: Maneuver, dist: Double, withLanes: Boolean = false, then: Maneuver? = null, landmark: String? = null): String {
+    fun inDistance(m: Maneuver, dist: Double, withLanes: Boolean = false, then: Maneuver? = null, landmark: String? = null, laneSide: String? = null): String {
         if (m.type == ManeuverType.ARRIVE) return "Dans ${Format.distanceSpoken(dist)}, vous serez arrivé."
-        val lanes = if (withLanes) m.lanes?.let { fr.navgps.app.routing.LaneLogic.phrase(it) }?.let { " ${capitalize(it)}." } ?: "" else ""
+        val lanes = if (withLanes) m.lanes?.let { fr.navgps.app.routing.LaneLogic.phrase(it) }?.let { " ${capitalize(it)}." }
+            ?: laneSide?.let { " Placez-vous sur la voie de $it." } ?: "" else ""
         val lm = landmark?.let { "$it, " } ?: ""
         val chained = then?.takeIf { it.type != ManeuverType.ARRIVE }
         // Deux manœuvres enchaînées : la direction utile est celle de la seconde, on ne la dit qu'une fois

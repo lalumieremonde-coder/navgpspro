@@ -296,7 +296,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent)
             is NavEvent.Beep -> beep()
             is NavEvent.Arrived -> {
-                _state.update { it.copy(arrived = true, tripSummary = summary(arrived = true)) }
+                val sumA = summary(arrived = true)
+                _state.update { it.copy(arrived = true, tripSummary = sumA) }
+                sumA?.let { g.voice.speak(travelledPhrase(it), urgent = false) }
                 // Arrivé au parking : rappel de la marche jusqu'à la vraie destination
                 val s = _state.value
                 val pk = s.parking; val fd = s.finalDestination
@@ -1127,17 +1129,22 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** La sortie vélo en cours a été lancée par le guidage : elle s'arrête avec lui. */
     private var autoRide = false
 
+    /** « Vous avez parcouru 12,4 kilomètres en 18 minutes. » */
+    private fun travelledPhrase(t: TripSummary) =
+        "Vous avez parcouru ${Format.distanceSpoken(t.distanceMeters)} en ${Format.durationSpoken(t.durationMs.coerceAtLeast(60_000))}."
+
     fun stopNavigation() {
         if (autoRide) { autoRide = false; fr.navgps.app.ride.RideRecorderService.stop(getApplication()) }
         // Résumé du trajet (sauf trajet à peine commencé) ; à l'arrivée, il est déjà prêt
         // (à l'arrivée, le résumé a déjà été montré sur l'écran d'arrivée)
-        val sum = if (_state.value.arrived) null else summary(arrived = false)?.takeIf { it.distanceMeters > 200 }
+        val sum = if (_state.value.arrived) null else summary(arrived = false)?.takeIf { it.distanceMeters > 20 }
         val wasSim = _state.value.simulating
         simJob?.cancel(); simJob = null
         offRouteJob?.cancel(); offRouteJob = null
         trip = null
         engine = null
         g.voice.stop()
+        sum?.let { g.voice.speak("Navigation arrêtée. " + travelledPhrase(it), urgent = false) }
         _state.update { it.copy(screen = if (it.routes.isNotEmpty()) Screen.ROUTE_PREVIEW else Screen.BROWSE, nav = null,
             simulating = false, arrived = false, following = true, tripSummary = sum, offRoute = null, rerouting = false,
             speedKmh = if (wasSim) 0 else it.speedKmh,

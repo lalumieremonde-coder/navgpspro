@@ -65,6 +65,8 @@ data class Route(
     val pauses: List<RoutePause> = emptyList(),
     /** Feux tricolores sur l'itinéraire (distance depuis le départ, m, croissante). */
     val signals: List<Double> = emptyList(),
+    /** Nombre de voies dans le sens du trajet, par tronçon (indices de points). */
+    val laneCounts: List<Span> = emptyList(),
 ) {
     /** Durée totale des arrêts prévus. */
     val pauseMillis: Long get() = pauses.sumOf { it.millis }

@@ -153,13 +153,22 @@ fun ManeuverBanner(nav: NavProgress, rerouting: Boolean) {
             Box(Modifier.fillMaxWidth().background(NavLanes).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                 fr.navgps.app.ui.components.LanesRow(lanes)
             }
+        } else if (!rerouting && nav.laneAdvice != null) {
+            // Route à plusieurs voies sans schéma : voie à prendre par anticipation
+            val left = nav.laneAdvice == "gauche"
+            Box(Modifier.fillMaxWidth().background(NavLanes).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                Text(if (left) "◀  Voie de gauche" else "Voie de droite  ▶", color = Color.White,
+                    fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+            }
         }
         nav.thenManeuver?.takeIf { !rerouting }?.let { then ->
             Row(
                 Modifier.fillMaxWidth().background(NavGreenDark).padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Puis", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                // « Puis 30 m » : distance entre la prochaine manœuvre et la suivante
+                val gap = next?.let { (then.atMeters - it.atMeters).coerceAtLeast(0.0) }
+                Text(if (gap != null) "Puis ${Format.distanceShort(gap)}" else "Puis", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))
                 val ta = then.turnAngle
                 if (then.type == ManeuverType.ROUNDABOUT && ta != null) fr.navgps.app.ui.components.RoundaboutIcon(ta, Modifier.size(32.dp))

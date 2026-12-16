@@ -108,7 +108,7 @@ object ValhallaJson {
         return r.toString()
     }
 
-    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll", "edge.traffic_signal")
+    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll", "edge.traffic_signal", "edge.lane_count")
 
     fun traceRequest(shape: List<LatLon>, mode: TravelMode, mainRoads: Boolean): String {
         val r = JSONObject()
@@ -314,7 +314,9 @@ object ValhallaJson {
     /** Tronçons élémentaires appariés à un itinéraire (trace_attributes). */
     class Edge(val id: Long, val roadClass: String, val maxSpeed: Int, val lengthM: Double, val speedKmh: Double, val toll: Boolean,
                /** Feu tricolore au bout de l'arête (dans le sens du trajet). */
-               val signal: Boolean = false)
+               val signal: Boolean = false,
+               /** Nombre de voies dans le sens du trajet (OSM « lanes », 1 par défaut). */
+               val lanes: Int = 0)
 
     fun parseEdges(json: String): List<Edge> {
         val a = JSONObject(json).optJSONArray("edges") ?: return emptyList()
@@ -328,6 +330,7 @@ object ValhallaJson {
                 speedKmh = e.optDouble("speed", 0.0),
                 toll = e.optBoolean("toll", false),
                 signal = e.optBoolean("traffic_signal", false),
+                lanes = e.optInt("lane_count", 0),
             )
         }
     }
@@ -387,6 +390,26 @@ object ValhallaJson {
             if (e.signal && (out.isEmpty() || d - out.last() > 40)) out += d
         }
         return out
+    }
+
+    /** Nombre de voies le long de l'itinéraire : (distance de fin de l'arête, voies, longueur de l'arête). */
+    fun laneRuns(cumul: DoubleArray, edges: List<Edge>): List<Triple<Double, Int, Double>> {
+        if (edges.isEmpty() || cumul.isEmpty()) return emptyList()
+        val scale = cumul.last() / edges.sumOf { it.lengthM }.coerceAtLeast(1e-6)
+        var d = 0.0
+        return edges.map { e -> d += e.lengthM * scale; Triple(d, e.lanes, e.lengthM * scale) }
+    }
+
+    /**
+     * Schéma de voies vraisemblable ? Les voies (turn:lanes) sont lues au bout du dernier tronçon avant le carrefour,
+     * parfois un bout de 20 m dans le carrefour même, plus large que la route qu'on voit (4 voies là où il y en a 2).
+     * On compare avec l'approche réelle (de 250 m à 35 m avant) : au plus une voie de plus (voie de tourne-à-gauche).
+     */
+    fun lanesPlausible(laneCount: Int, at: Double, runs: List<Triple<Double, Int, Double>>): Boolean {
+        val approach = runs.filter { (end, n, len) -> n > 0 && end - len < at - 35 && end > at - 250 }.maxOfOrNull { it.second } ?: return true
+        // 1 voie = souvent la valeur par défaut (pas d'étiquette lanes) : on ne peut rien conclure
+        if (approach < 2) return true
+        return laneCount <= approach + 1
     }
 
     fun spans(points: List<LatLon>, cumul: DoubleArray, edges: List<Edge>, totalMillis: Long,

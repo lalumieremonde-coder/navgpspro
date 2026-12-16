@@ -139,10 +139,14 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
             val (rc, ms, tm) = ValhallaJson.spans(t.points, cumul, edges, duration,
                 weight = if (car) { e -> ValhallaJson.carTimeFactor(e.roadClass) } else { _ -> 1.0 })
             val regionId = regionsAlong(t.points, cumul, ds)
-            val enriched = junctionsFor(regionId)?.let { j -> runCatching { JunctionEnricher.enrich(t.points, cumul, t.maneuvers, j) }.getOrNull() } ?: t.maneuvers
+            val runs = ValhallaJson.laneRuns(cumul, edges)
+            val enriched = (junctionsFor(regionId)?.let { j -> runCatching { JunctionEnricher.enrich(t.points, cumul, t.maneuvers, j) }.getOrNull() } ?: t.maneuvers)
+                .map { m -> if (m.lanes != null && !ValhallaJson.lanesPlausible(m.lanes.size, m.atMeters, runs)) m.copy(lanes = null) else m }
+            // Voies de la route suivie (conseil de voie à l'avance), en tronçons de points comme les autres attributs
+            val laneSpans = ValhallaJson.spans(t.points, cumul, edges.map { e -> ValhallaJson.Edge(e.id, e.lanes.toString(), 0, e.lengthM, e.speedKmh, false) }, 0L).first
             Raw(Route(mode, t.points, cumul, t.distanceMeters, duration, enriched, regionId,
                 roadClasses = rc, maxSpeeds = ms, times = tm, mainRoads = useMain,
-                signals = ValhallaJson.signals(cumul, edges)), edges.map { it.id }.toLongArray())
+                signals = ValhallaJson.signals(cumul, edges), laneCounts = laneSpans), edges.map { it.id }.toLongArray())
         }
     }
 

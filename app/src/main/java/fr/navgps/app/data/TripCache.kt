@@ -32,7 +32,8 @@ data class CachedTrip(
 object TripCache {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; allowSpecialFloatingPointValues = true }
 
-    private fun file(dir: File, id: String) = File(File(dir, "trajets"), "$id.json.gz")
+    // "-2" : depuis 1.5.1 (angles des ronds-points, nombre de voies) ; les anciens fichiers sont recalculés.
+    private fun file(dir: File, id: String) = File(File(dir, "trajets"), "$id-2.json.gz")
 
     fun save(dir: File, id: String, trip: CachedTrip) {
         runCatching {
@@ -40,6 +41,7 @@ object TripCache {
             val tmp = File(f.path + ".tmp")
             GZIPOutputStream(tmp.outputStream().buffered()).bufferedWriter().use { it.write(json.encodeToString(CachedTrip.serializer(), trip)) }
             f.delete(); tmp.renameTo(f)
+            File(f.parentFile, "$id.json.gz").delete()
         }
     }
 
@@ -49,5 +51,5 @@ object TripCache {
         GZIPInputStream(f.inputStream().buffered()).bufferedReader().use { json.decodeFromString(CachedTrip.serializer(), it.readText()) }
     }.getOrNull()?.takeIf { it.format == CachedTrip.FORMAT }
 
-    fun delete(dir: File, id: String) { file(dir, id).delete() }
+    fun delete(dir: File, id: String) { file(dir, id).delete(); File(File(dir, "trajets"), "$id.json.gz").delete() }
 }

@@ -42,6 +42,8 @@ data class NavProgress(
     val nextCameraMeters: Double? = null,
     /** Mode « zones de danger » (France) : distance restante dans la zone, si on y est. */
     val dangerZoneRemaining: Double? = null,
+    /** Voie conseillée à l'avance (« gauche » / « droite ») sur une route à plusieurs voies, sans schéma des voies. */
+    val laneAdvice: String? = null,
 )
 
 /** Événements produits par le moteur. */
@@ -190,7 +192,9 @@ class NavigationEngine(
         val nextIdx = route.maneuvers.indexOfFirst { it.atMeters > along + 2 && it.type != ManeuverType.DEPART }
         val next = route.maneuvers.getOrNull(nextIdx)
         val then = if (nextIdx >= 0) route.maneuvers.getOrNull(nextIdx + 1) else null
-        val distToNext = next?.let { (it.atMeters - along).coerceAtLeast(0.0) } ?: remaining
+        // Arrivée : même valeur que le reste du trajet (panneau du haut = barre du bas)
+        val distToNext = next?.takeIf { it.type != ManeuverType.ARRIVE }?.let { (it.atMeters - along).coerceAtLeast(0.0) } ?: remaining
+        val laneAdvice = if (next != null && onRoute && distToNext < 2_000) laneSide(next) else null
 
         // 3) Annonces vocales
         val emitRaw = emit
@@ -290,7 +294,27 @@ class NavigationEngine(
             overSpeed = over,
             nextCameraMeters = camDist,
             dangerZoneRemaining = zoneLeft,
+            laneAdvice = laneAdvice,
         )
+    }
+
+    /** Nombre de voies (dans notre sens) du tronçon actuel, si connu. */
+    private fun currentLanes(): Int = route.spanAt(route.laneCounts, lastSegment)?.value?.toIntOrNull() ?: 0
+
+    /**
+     * Voie à prendre par anticipation (« gauche » / « droite ») quand la route a au moins deux voies
+     * et que la manœuvre n'a pas de schéma des voies (sinon c'est le schéma qui guide).
+     */
+    private fun laneSide(m: Maneuver): String? {
+        if (mode != TravelMode.CAR || m.lanes != null || currentLanes() < 2) return null
+        return when (m.type) {
+            ManeuverType.LEFT, ManeuverType.SHARP_LEFT, ManeuverType.SLIGHT_LEFT, ManeuverType.KEEP_LEFT,
+            ManeuverType.EXIT_LEFT, ManeuverType.UTURN -> "gauche"
+            ManeuverType.RIGHT, ManeuverType.SHARP_RIGHT, ManeuverType.SLIGHT_RIGHT, ManeuverType.KEEP_RIGHT,
+            ManeuverType.EXIT_RIGHT -> "droite"
+            ManeuverType.ROUNDABOUT -> m.turnAngle?.let { if (it <= -45) "gauche" else if (it >= 45) "droite" else null }
+            else -> null
+        }
     }
 
     private fun dangerZones(cams: List<fr.navgps.app.routing.RoutePoi>) = fr.navgps.app.routing.DangerZones.compute(route, cams)
@@ -383,7 +407,8 @@ class NavigationEngine(
         val chained = then?.takeIf { it.type != ManeuverType.ARRIVE && it.type != ManeuverType.VIA && it.atMeters - m.atMeters < chainGap(speedMps) }
         val hint = signalHint(m, alongMeters)
         val text = if (stage == last) phrases.now(m, chained, hint)
-            else phrases.inDistance(m, dist, withLanes = laneVoice && stage > 0, then = chained, landmark = hint)
+            else phrases.inDistance(m, dist, withLanes = laneVoice && stage > 0, then = chained, landmark = hint,
+                laneSide = if (laneVoice && stage > 0) laneSide(m) else null)
         emit(NavEvent.Speak(text, urgent = stage == last))
     }
 
