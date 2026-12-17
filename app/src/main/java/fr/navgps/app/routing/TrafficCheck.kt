@@ -50,6 +50,27 @@ object TrafficCheck {
         return parse(res.second)
     }
 
+    /**
+     * Test de la clé seule (bouton « Tester la clé ») : une tuile de trafic et un petit itinéraire à Toulouse.
+     * Renvoie un texte lisible pour chaque service.
+     */
+    fun testKey(key: String): String {
+        val k = cleanKey(key)
+        if (k.isEmpty()) return "Aucune clé enregistrée."
+        val enc = URLEncoder.encode(k, "UTF-8")
+        val shown = if (k.length > 8) k.take(4) + "…" + k.takeLast(4) else k
+        fun line(name: String, url: String): String = runCatching {
+            val (code, body) = get(url)
+            if (code == 200) "$name : OK ✓" else "$name : " + errorText(code, body, k.length)
+        }.getOrElse { "$name : pas de connexion (${it.javaClass.simpleName})" }
+        return listOf(
+            "Clé testée : $shown (${k.length} caractères)",
+            line("Carte du trafic", "https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/12/2064/1494?apiVersion=2&key=$enc&style=light&tileSize=256"),
+            line("Temps de trajet", "https://api.tomtom.com/maps/orbis/routing/calculateRoute/43.6045,1.4440:43.5560,1.4690/json?apiVersion=2&key=$enc"),
+            line("Temps de trajet (ancienne version)", "https://api.tomtom.com/routing/1/calculateRoute/43.6045,1.4440:43.5560,1.4690/json?key=$enc&routeRepresentation=summaryOnly"),
+        ).joinToString("\n")
+    }
+
     private fun get(url: String): Pair<Int, String> {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000; readTimeout = 20_000

@@ -303,6 +303,19 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                     Text("Enregistrer la clé", color = NavColors.Orange, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { scope.launch { app.settings.setTomtomKey(key); if (key.isNotBlank()) app.settings.setTrafficOn(true) }; saved = true })
+                    var testing by remember { mutableStateOf(false) }
+                    var testResult by remember { mutableStateOf<String?>(null) }
+                    Text(if (testing) "Test en cours…" else "Tester la clé", color = NavColors.Cyan, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable(enabled = !testing) {
+                            testing = true; testResult = null
+                            scope.launch {
+                                testResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    fr.navgps.app.routing.TrafficCheck.testKey(key.ifBlank { s.tomtomKey })
+                                }
+                                testing = false
+                            }
+                        })
+                    testResult?.let { Text(it, color = NavColors.Text, style = MaterialTheme.typography.bodySmall) }
                     ToggleRow("Afficher le trafic sur la carte", s.trafficOn && s.tomtomKey.isNotBlank()) { v -> scope.launch { app.settings.setTrafficOn(v) } }
                 }
             }
