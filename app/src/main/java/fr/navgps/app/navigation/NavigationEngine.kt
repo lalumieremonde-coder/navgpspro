@@ -70,6 +70,9 @@ class NavigationEngine(
     private var lastAlong = 0.0
     private var lastSegment = 0
     private var offRouteCount = 0
+    private var lastFixAt = 0L
+    private var behindCount = 0
+    private var aheadCount = 0
     private var lastRerouteAt = 0L
     private val spoken = HashMap<Int, MutableSet<Int>>() // index manœuvre -> paliers annoncés
     private var arrivedAnnounced = false
@@ -120,7 +123,7 @@ class NavigationEngine(
         route = newRoute
         lastAlong = 0.0
         lastSegment = 0
-        offRouteCount = 0
+        offRouteCount = 0; behindCount = 0; aheadCount = 0
         spoken.clear(); longAnnounced.clear()
         cameras = emptyList(); cameraAnnounced.clear(); zoneAnnounced.clear()
         startAnnounced = true // pas de « départ » après un recalcul
@@ -175,12 +178,36 @@ class NavigationEngine(
         }
 
         if (onRoute) {
-            // Interdire les retours en arrière dus au bruit GPS (sauf demi-tour franc)
-            if (p.alongMeters >= lastAlong - 15) {
-                lastAlong = max(lastAlong, p.alongMeters)
-                lastSegment = p.segmentIndex
+            // Avance plausible depuis la dernière position : au-delà, la projection a sans doute « sauté »
+            // sur une portion plus lointaine de l'itinéraire qui passe tout près (boucle, rond-point, aller-retour)
+            val dt = ((fix.timeMillis - lastFixAt) / 1000.0).coerceIn(1.0, 30.0)
+            val maxAdvance = 40.0 + kotlin.math.max(speed, 15.0) * dt * 1.6
+            when {
+                simulated || lastFixAt == 0L || p.alongMeters <= lastAlong + maxAdvance -> {
+                    // Interdire les retours en arrière dus au bruit GPS ; mais si la position est nettement
+                    // en arrière plusieurs fois de suite, c'est le suivi qui était parti trop loin : on le recale
+                    if (p.alongMeters >= lastAlong - 15) {
+                        lastAlong = max(lastAlong, p.alongMeters); lastSegment = p.segmentIndex; behindCount = 0
+                    } else if (++behindCount >= 3) {
+                        lastAlong = p.alongMeters; lastSegment = p.segmentIndex; behindCount = 0
+                    }
+                    aheadCount = 0
+                }
+                // Saut en avant : d'abord chercher une projection proche dans la portion atteignable
+                else -> {
+                    val limit = cumul.indexOfFirst { it > lastAlong + maxAdvance }.let { if (it < 0) pts.size - 1 else it }
+                    val near = Geo.project(fix.position, pts, cumul, max(0, lastSegment - 3), limit, heading)
+                    if (near != null && near.offsetMeters <= tolerance) {
+                        if (near.alongMeters >= lastAlong - 15) { lastAlong = max(lastAlong, near.alongMeters); lastSegment = near.segmentIndex }
+                        aheadCount = 0
+                    } else if (++aheadCount >= 3) {
+                        lastAlong = p.alongMeters; lastSegment = p.segmentIndex; aheadCount = 0
+                    }
+                    behindCount = 0
+                }
             }
         }
+        lastFixAt = fix.timeMillis
 
         val along = if (onRoute) lastAlong else p.alongMeters
         val total = route.distanceMeters.coerceAtLeast(cumul.lastOrNull() ?: 0.0)
