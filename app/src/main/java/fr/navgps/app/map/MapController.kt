@@ -129,6 +129,7 @@ class MapController(
             if (released) return@setStyle
             style = s
             installOverlay(s)
+            runCatching { installTraffic(s) }
             shownPos?.let { updateMarkerSource(it, shownBearing) }
             onReady()
         }
@@ -136,6 +137,34 @@ class MapController(
 
     /** Thème de la carte : couleurs de l'itinéraire adaptées au fond clair ou sombre. */
     var darkMap = false
+
+    /** Clé TomTom quand le trafic est affiché, sinon null. */
+    private var trafficKey: String? = null
+
+    /** Affiche (clé) ou retire (null) les couleurs du trafic en temps réel (tuiles TomTom Traffic Flow). */
+    fun setTraffic(key: String?) {
+        if (released || key == trafficKey) return
+        trafficKey = key
+        style?.let { installTraffic(it) }
+    }
+
+    private fun installTraffic(s: Style) {
+        s.getLayer(L_TRAFFIC)?.let { s.removeLayer(it) }
+        s.getSource(S_TRAFFIC)?.let { s.removeSource(it) }
+        val key = trafficKey?.takeIf { it.isNotBlank() } ?: return
+        val enc = java.net.URLEncoder.encode(key, "UTF-8")
+        val ts = org.maplibre.android.style.sources.TileSet("2.2.0",
+            "https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&key=$enc&style=${if (darkMap) "dark" else "light"}&tileSize=256")
+        ts.minZoom = 6f; ts.maxZoom = 18f
+        s.addSource(org.maplibre.android.style.sources.RasterSource(S_TRAFFIC, ts, 256))
+        val layer = org.maplibre.android.style.layers.RasterLayer(L_TRAFFIC, S_TRAFFIC).withProperties(PF.rasterOpacity(0.85f))
+        // Sous l'itinéraire (et les noms), au-dessus des routes
+        when {
+            s.getLayer(L_ALT_CASE) != null -> s.addLayerBelow(layer, L_ALT_CASE)
+            s.getLayer("label-first") != null -> s.addLayerBelow(layer, "label-first")
+            else -> s.addLayer(layer)
+        }
+    }
 
     private fun installOverlay(s: Style) {
         val d = darkMap
@@ -481,6 +510,8 @@ class MapController(
         private const val L_STOPS_LABEL = "navgps-stops-label"
         private const val L_ALT = "nav-route-alt"
         private const val L_ALT_CASE = "nav-route-alt-case"
+        private const val S_TRAFFIC = "navgps-traffic"
+        private const val L_TRAFFIC = "navgps-traffic"
         private const val L_ALT_LABEL = "nav-route-labels"
         private const val S_LABELS = "nav-route-labels"
         private const val L_ROUTE_GLOW = "nav-route-glow"

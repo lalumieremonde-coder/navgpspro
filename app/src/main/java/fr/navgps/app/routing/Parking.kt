@@ -32,7 +32,9 @@ object ParkingPicker {
     fun describe(detail: String): String {
         val label = detail.substringBefore(" · ")
         if (!label.startsWith("Parking")) return ""
-        return label.removePrefix("Parking").trim().split(", ").filter { it.isNotBlank() }
+        val parts = label.removePrefix("Parking").trim().split(", ").filter { it.isNotBlank() }
+        // « réservé aux clients » + payant : un parking public payant (les clients sont ceux qui paient)
+        return (if ("payant" in parts) parts - "réservé aux clients" else parts)
             .joinToString(" · ").replaceFirstChar { it.uppercase() }
     }
 

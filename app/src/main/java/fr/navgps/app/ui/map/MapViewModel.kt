@@ -54,6 +54,10 @@ data class StopChoice(val poi: fr.navgps.app.routing.RoutePoi, val pauseMinutes:
 
 data class MapUiState(
     val screen: Screen = Screen.BROWSE,
+    /** Circulation en temps réel sur l'itinéraire choisi (TomTom), si vérifiée. */
+    val traffic: fr.navgps.app.routing.TrafficStatus? = null,
+    val trafficChecking: Boolean = false,
+    val trafficError: String? = null,
     val location: LatLon? = null,
     val bearing: Double = 0.0,
     val speedKmh: Int = 0,
@@ -1120,7 +1124,29 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             tripSummary = null, offRoute = null, rerouting = false,
             sim = it.sim.copy(paused = false, along = 0.0, avgSpeedMps = avg, factor = settings.value.simFactor.coerceIn(1f, 20f)), navStartMs = System.currentTimeMillis()) }
         if (simulate) startSimulation()
+        else if (route.mode == TravelMode.CAR && settings.value.tomtomKey.isNotBlank()) {
+            // État de la circulation au départ, puis toutes les 5 minutes tant que le trafic est affiché
+            checkTraffic(force = true, speak = true)
+            trafficLoop?.cancel()
+            trafficLoop = viewModelScope.launch {
+                var last = _state.value.traffic?.delayMillis
+                while (true) {
+                    kotlinx.coroutines.delay(5 * 60_000L)
+                    if (_state.value.screen != Screen.NAVIGATION) break
+                    if (!settings.value.trafficOn) continue
+                    checkTraffic(force = true)
+                    trafficJob?.join()
+                    val now = _state.value.traffic?.delayMillis ?: continue
+                    // Annonce seulement si le retard change nettement
+                    if (last == null || kotlin.math.abs(now - last) >= 5 * 60_000L) {
+                        if (settings.value.voiceEnabled) g.voice.speak(_state.value.traffic!!.label + ".", urgent = false)
+                    }
+                    last = now
+                }
+            }
+        }
     }
+    private var trafficLoop: Job? = null
 
     /**
      * Arrête la navigation ou la simulation SANS oublier le départ ni la destination :
@@ -1128,6 +1154,42 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      */
     /** La sortie vélo en cours a été lancée par le guidage : elle s'arrête avec lui. */
     private var autoRide = false
+
+    // ---------------- Trafic en temps réel (TomTom) ----------------
+    private var trafficRoute: Route? = null
+    private var trafficJob: Job? = null
+
+    /**
+     * Vérifie la circulation sur l'itinéraire voiture affiché (clé TomTom requise, Internet).
+     * [force] : nouvelle vérification même si l'itinéraire n'a pas changé.
+     */
+    fun checkTraffic(force: Boolean = false, speak: Boolean = false) {
+        val key = settings.value.tomtomKey
+        val r = _state.value.route ?: return
+        if (key.isBlank() || r.mode != TravelMode.CAR) { if (_state.value.traffic != null) _state.update { it.copy(traffic = null, trafficError = null) }; return }
+        if (!force && trafficRoute === r && (_state.value.traffic != null || _state.value.trafficChecking)) return
+        trafficRoute = r
+        trafficJob?.cancel()
+        _state.update { it.copy(trafficChecking = true, trafficError = null, traffic = if (force) it.traffic else null) }
+        trafficJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { fr.navgps.app.routing.TrafficCheck.check(key, r) } }
+            if (trafficRoute !== r) return@launch
+            val st = res.getOrNull()
+            _state.update { it.copy(trafficChecking = false, traffic = st ?: it.traffic,
+                trafficError = res.exceptionOrNull()?.let { e -> e.message?.takeIf { m -> m.startsWith("Clé") || m.startsWith("TomTom") } ?: "Circulation : pas de connexion" }) }
+            if (speak && st != null && settings.value.voiceEnabled) g.voice.speak(st.label + ".", urgent = false)
+        }
+    }
+
+    /** Bouton rond « Trafic » : affiche ou masque les couleurs du trafic. Renvoie le message à afficher. */
+    fun toggleTraffic(): String {
+        val s = settings.value
+        if (s.tomtomKey.isBlank()) return "Ajoutez d'abord votre clé TomTom dans Réglages › Trafic en temps réel."
+        val on = !s.trafficOn
+        viewModelScope.launch { g.settings.setTrafficOn(on) }
+        if (on) checkTraffic(force = true)
+        return if (on) "Trafic affiché" else "Trafic masqué"
+    }
 
     /** « Vous avez parcouru 12,4 kilomètres en 18 minutes. » */
     private fun travelledPhrase(t: TripSummary) =
@@ -1141,6 +1203,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val wasSim = _state.value.simulating
         simJob?.cancel(); simJob = null
         offRouteJob?.cancel(); offRouteJob = null
+        trafficLoop?.cancel(); trafficLoop = null
         trip = null
         engine = null
         g.voice.stop()

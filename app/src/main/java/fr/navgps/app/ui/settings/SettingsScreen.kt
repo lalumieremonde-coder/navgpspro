@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as NavGpsApp
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val s by app.settings.settings.collectAsState(initial = AppSettings())
     val installedVoices by app.voiceStore.installed.collectAsState()
     val progress by app.voiceStore.progress.collectAsState()
@@ -275,6 +276,31 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ToggleRow("Bâtiments en relief", s.buildings3d) { v -> scope.launch { app.settings.setBuildings3d(v) } }
                     ToggleRow("Carte sombre (toujours)", s.mapDark) { v -> scope.launch { app.settings.setMapDark(v) } }
                     ToggleRow("Carte sombre automatique la nuit", s.autoDark, "Entre le coucher et le lever du soleil, calculés pour votre position.") { v -> scope.launch { app.settings.setAutoDark(v) } }
+                }
+            }
+            // --- Trafic en temps réel ---
+            item {
+                Section("Trafic en temps réel") {
+                    var key by remember(s.tomtomKey) { mutableStateOf(s.tomtomKey) }
+                    var saved by remember { mutableStateOf(false) }
+                    Text(
+                        "Avec une clé TomTom gratuite, la carte colore les routes selon la circulation (vert fluide, orange ralenti, rouge bouché) " +
+                            "et l'application annonce les ralentissements au départ. Le bouton rond « Trafic » sur la carte l'active ou le coupe à tout moment. " +
+                            "Seules la clé et les coordonnées du trajet sont envoyées à TomTom, et seulement avec Internet.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text("Obtenir une clé : developer.tomtom.com › Register (gratuit) › Dashboard › clé « My first API key ».",
+                        color = NavColors.Cyan, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.clickable { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://developer.tomtom.com/user/register"))) } })
+                    OutlinedTextField(
+                        value = key, onValueChange = { key = it.trim(); saved = false }, singleLine = true,
+                        label = { Text("Clé TomTom") },
+                        supportingText = { if (saved) Text("Enregistrée.") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Enregistrer la clé", color = NavColors.Orange, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { scope.launch { app.settings.setTomtomKey(key); if (key.isNotBlank()) app.settings.setTrafficOn(true) }; saved = true })
+                    ToggleRow("Afficher le trafic sur la carte", s.trafficOn && s.tomtomKey.isNotBlank()) { v -> scope.launch { app.settings.setTrafficOn(v) } }
                 }
             }
             // --- Simulation ---

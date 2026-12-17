@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.TheaterComedy
@@ -365,10 +366,13 @@ private fun ResultRow(p: Place, onClick: () -> Unit) {
 fun MapFabs(
     modifier: Modifier, following: Boolean, map3d: Boolean, showRegions: Boolean, headingUp: Boolean = false,
     onRecenter: () -> Unit, onToggle3d: () -> Unit, onRegions: () -> Unit,
+    traffic: Boolean = false, onTraffic: () -> Unit = {},
     extra: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         extra?.invoke()
+        // Trafic en temps réel : un appui l'affiche, un autre le masque
+        RoundFab(Icons.Filled.Traffic, if (traffic) "Masquer le trafic" else "Afficher le trafic", active = traffic, onClick = onTraffic)
         RoundFab(Icons.Filled.ViewInAr, if (map3d) "3D" else "2D", active = map3d, onClick = onToggle3d)
         if (showRegions) RoundFab(Icons.Filled.Download, "Cartes", onClick = onRegions)
         // Gris : la carte ne suit pas · bleu + cible : suit, nord en haut · bleu + flèche : suit, sens de la marche
@@ -547,6 +551,14 @@ fun RoutePreviewSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Arrivée prévue à %02dh%02d".format(arrival.hour, arrival.minute), color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
+                        // Circulation en temps réel (TomTom)
+                        if (r.mode == TravelMode.CAR) when {
+                            state.traffic != null -> Text("🚦 " + state.traffic.label,
+                                color = if (state.traffic.delayMillis < 2 * 60_000) NavColors.Success else if (state.traffic.heavy) NavColors.Danger else NavColors.Amber,
+                                style = MaterialTheme.typography.labelLarge)
+                            state.trafficChecking -> Text("🚦 Vérification de la circulation…", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
+                            state.trafficError != null -> Text("🚦 ${state.trafficError}", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
+                        }
                         if (r.mainRoads) Text("Par les grands axes", color = NavColors.Cyan, style = MaterialTheme.typography.labelSmall)
                         if (state.carOptions.size <= 1) fuelSummary(r, vehicle, state.fuelQuote)?.let {
                             Text("⛽ $it", color = NavColors.Amber, style = MaterialTheme.typography.labelSmall)

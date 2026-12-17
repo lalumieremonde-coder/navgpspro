@@ -56,6 +56,10 @@ data class AppSettings(
     val bikeSetup: fr.navgps.app.ride.BikeSetup = fr.navgps.app.ride.BikeSetup(),
     /** Enregistrer automatiquement les trajets guidés à vélo. */
     val autoRecordBike: Boolean = true,
+    // --- Trafic en temps réel (TomTom, clé personnelle) ---
+    val tomtomKey: String = "",
+    /** Couleurs du trafic sur la carte (bouton rond « Trafic »). */
+    val trafficOn: Boolean = false,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -87,6 +91,8 @@ class SettingsRepository(private val context: Context) {
         val bikeHills = booleanPreferencesKey("bike_avoid_hills")
         val bikeSetup = stringPreferencesKey("bike_setup")
         val autoRecord = booleanPreferencesKey("auto_record_bike")
+        val tomtomKey = stringPreferencesKey("tomtom_key")
+        val trafficOn = booleanPreferencesKey("traffic_on")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -122,6 +128,8 @@ class SettingsRepository(private val context: Context) {
         ),
         bikeSetup = fr.navgps.app.ride.BikeSetup.decode(this[K.bikeSetup]),
         autoRecordBike = this[K.autoRecord] ?: true,
+        tomtomKey = this[K.tomtomKey] ?: "",
+        trafficOn = this[K.trafficOn] ?: false,
     )
 
     suspend fun setCarIcon(v: CarIcon) = context.dataStore.edit { it[K.car] = v.name }
@@ -152,5 +160,7 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setBikeSetup(v: fr.navgps.app.ride.BikeSetup) = context.dataStore.edit { it[K.bikeSetup] = v.encode() }
     suspend fun setAutoRecordBike(v: Boolean) = context.dataStore.edit { it[K.autoRecord] = v }
+    suspend fun setTomtomKey(v: String) = context.dataStore.edit { it[K.tomtomKey] = v.trim() }
+    suspend fun setTrafficOn(v: Boolean) = context.dataStore.edit { it[K.trafficOn] = v }
     suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
 }

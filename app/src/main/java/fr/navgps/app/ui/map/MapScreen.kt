@@ -157,6 +157,10 @@ fun MapScreen(
                 }
             }
             LaunchedEffect(c, settings.carIcon) { c.setCarIcon(settings.carIcon) }
+            // Trafic en temps réel (TomTom) : couleurs sur la carte quand le bouton « Trafic » est activé
+            LaunchedEffect(c, settings.trafficOn, settings.tomtomKey) {
+                c.setTraffic(settings.tomtomKey.takeIf { settings.trafficOn && it.isNotBlank() })
+            }
             LaunchedEffect(c, settings.map3d) { c.pitch3d = settings.map3d }
             LaunchedEffect(c, state.mode) { c.setPedestrian(state.mode != TravelMode.CAR) }
             LaunchedEffect(c, settings.autoZoom, settings.northUp) { c.autoZoom = settings.autoZoom; c.northUp = settings.northUp }
@@ -353,6 +357,10 @@ fun MapScreen(
         // Boutons flottants
         // En navigation : tout en bas à droite, juste au-dessus du bandeau d'arrivée (comme le compteur à gauche),
         // pour ne jamais cacher les panneaux latéraux
+        // État de la circulation sur l'itinéraire voiture affiché (si une clé TomTom est enregistrée)
+        LaunchedEffect(state.route, state.screen, settings.tomtomKey) {
+            if (state.screen == Screen.ROUTE_PREVIEW) vm.checkTraffic()
+        }
         val navFabs = state.screen == Screen.NAVIGATION
         if (state.screen == Screen.BROWSE || navFabs) {
             // Hauteur réelle du bandeau du bas (il grandit avec les commandes de simulation ou le choix d'itinéraire)
@@ -371,6 +379,8 @@ fun MapScreen(
                 },
                 onToggle3d = { controller?.let { ctl -> ctl.pitch3d = !settings.map3d }; vm.toggle3d(!settings.map3d) },
                 onRegions = onOpenRegions,
+                traffic = settings.trafficOn && settings.tomtomKey.isNotBlank(),
+                onTraffic = { android.widget.Toast.makeText(context, vm.toggleTraffic(), android.widget.Toast.LENGTH_SHORT).show() },
                 extra = if (state.screen == Screen.NAVIGATION && state.simulating) {
                     { SimFab(state.sim.factor, simPanelOpen) { simPanelOpen = !simPanelOpen; simTouch++ } }
                 } else null,

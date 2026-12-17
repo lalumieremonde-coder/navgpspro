@@ -22,6 +22,7 @@ class ParkingLabelTest {
         assertEquals("", ParkingPicker.describe("Parking · Toulouse"))
         assertEquals("", ParkingPicker.describe("Toulouse"))
         assertTrue(ParkingPicker.isPrivate("Parking, privé · Albi"))
+        assertEquals("Souterrain · payant", ParkingPicker.describe("Parking souterrain, réservé aux clients, payant · Toulouse"))
         assertEquals("Réservé aux clients · gratuit", ParkingPicker.describe("Parking, réservé aux clients, gratuit · Albi"))
     }
 }
