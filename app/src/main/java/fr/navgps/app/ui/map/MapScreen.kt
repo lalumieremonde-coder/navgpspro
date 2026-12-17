@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -387,6 +388,16 @@ fun MapScreen(
             )
         }
 
+        // Aperçu de l'itinéraire : bouton Trafic en haut à droite (le trafic s'affiche aussi sur la carte d'ensemble)
+        if (state.screen == Screen.ROUTE_PREVIEW) {
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 14.dp)) {
+                RoundFab(androidx.compose.material.icons.Icons.Filled.Traffic,
+                    if (settings.trafficOn) "Masquer le trafic" else "Afficher le trafic",
+                    active = settings.trafficOn && settings.tomtomKey.isNotBlank()) {
+                    android.widget.Toast.makeText(context, vm.toggleTraffic(), android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)
             .onSizeChanged { sheetPx = it.height }) {
             when (state.screen) {

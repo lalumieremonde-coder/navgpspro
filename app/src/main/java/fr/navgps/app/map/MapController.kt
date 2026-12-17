@@ -153,13 +153,30 @@ class MapController(
         s.getSource(S_TRAFFIC)?.let { s.removeSource(it) }
         val key = trafficKey?.takeIf { it.isNotBlank() } ?: return
         val enc = java.net.URLEncoder.encode(fr.navgps.app.routing.TrafficCheck.cleanKey(key), "UTF-8")
+        // Tuiles vectorielles TomTom : de fines lignes colorées le long des routes (nettes à tous les zooms)
         val ts = org.maplibre.android.style.sources.TileSet("2.2.0",
-            "https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&key=$enc&style=${if (darkMap) "dark" else "light"}&tileSize=512")
-        // Grandes tuiles et zoom limité (agrandies au-delà) : beaucoup moins d'images à charger en vue inclinée
-        ts.minZoom = 6f; ts.maxZoom = 14f
-        s.addSource(org.maplibre.android.style.sources.RasterSource(S_TRAFFIC, ts, 512))
-        val layer = org.maplibre.android.style.layers.RasterLayer(L_TRAFFIC, S_TRAFFIC).withProperties(
-            PF.rasterOpacity(0.85f), PF.rasterFadeDuration(0f))
+            "https://api.tomtom.com/maps/orbis/traffic/flow/vector/tile/{z}/{x}/{y}?apiVersion=2&key=$enc")
+        ts.minZoom = 5f; ts.maxZoom = 18f
+        s.addSource(org.maplibre.android.style.sources.VectorSource(S_TRAFFIC, ts))
+        val speed = Expression.toNumber(Expression.get("relative_speed"))
+        val color = Expression.switchCase(
+            Expression.has("road_closure"), Expression.literal("#7A0A0A"),
+            Expression.lt(speed, Expression.literal(0.4)), Expression.literal("#E53935"),   // bouché
+            Expression.lt(speed, Expression.literal(0.75)), Expression.literal("#FB8C00"),  // ralenti
+            Expression.literal("#2EB872"),                                                  // fluide
+        )
+        val layer = LineLayer(L_TRAFFIC, S_TRAFFIC).withProperties(
+            PF.lineColor(color),
+            PF.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(8, 1.2f), Expression.stop(13, 2.5f), Expression.stop(17, 4.5f), Expression.stop(20, 7f))),
+            // Chaque sens de circulation de son côté de la route
+            PF.lineOffset(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(12, 0.8f), Expression.stop(17, 3f), Expression.stop(20, 5f))),
+            PF.lineOpacity(0.9f), PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        layer.sourceLayer = "Traffic flow"
+        // Petites rues seulement de près
+        layer.minZoom = 6f
         // Sous l'itinéraire (et les noms), au-dessus des routes
         when {
             s.getLayer(L_ALT_CASE) != null -> s.addLayerBelow(layer, L_ALT_CASE)
