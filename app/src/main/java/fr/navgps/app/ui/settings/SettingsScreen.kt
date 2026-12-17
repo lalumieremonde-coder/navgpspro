@@ -43,6 +43,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -244,8 +245,30 @@ fun SettingsScreen(onBack: () -> Unit) {
                         selected = s.voiceId == VoiceCatalog.ANDROID_TTS, installed = true, progress = null,
                         onSelect = { scope.launch { app.settings.setVoice(VoiceCatalog.ANDROID_TTS) } },
                         onDownload = {}, onDelete = null,
-                        onTest = { app.voice.speak("Bonjour, je suis la voix du système.", urgent = true) },
+                        onTest = { testVoice(app, VoiceCatalog.ANDROID_TTS, s.voiceId, "Bonjour, je suis la voix du système.") },
                     )
+                    // Voix françaises installées dans le téléphone (Google, Samsung…), hors ligne
+                    var sysVoices by remember { mutableStateOf<List<android.speech.tts.Voice>?>(null) }
+                    LaunchedEffect(Unit) { app.voice.androidFrenchVoices { list -> sysVoices = list } }
+                    sysVoices?.takeIf { it.isNotEmpty() }?.let { list ->
+                        Text("Voix françaises du téléphone (hors ligne)", color = NavColors.TextDim, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(top = 6.dp))
+                        list.forEachIndexed { i, v ->
+                            val id = VoiceCatalog.ANDROID_PREFIX + v.name
+                            val region = when (v.locale.country) { "FR" -> "France"; "CA" -> "Canada"; "BE" -> "Belgique"; "CH" -> "Suisse"; else -> v.locale.country }
+                            VoiceRow(
+                                title = "Voix du téléphone ${i + 1}", subtitle = "Français ($region) · ${v.name}",
+                                selected = s.voiceId == id, installed = true, progress = null,
+                                onSelect = { scope.launch { app.settings.setVoice(id) } },
+                                onDownload = {}, onDelete = null,
+                                onTest = { testVoice(app, id, s.voiceId, "Dans 300 mètres, au rond-point, prenez la deuxième sortie.") },
+                            )
+                        }
+                        Text("D'autres voix Google : Paramètres Android › Synthèse vocale › Google › Installer les données vocales › Français.",
+                            color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("Voix neuronales à télécharger (hors ligne). Les 10 voix expressives Supertonic partagent un seul téléchargement de 129 Mo.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
                     VoiceCatalog.voices.forEach { v ->
                         val installed = v.archive in installedVoices
                         VoiceRow(
@@ -260,13 +283,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 }
                             },
                             onDelete = if (installed) ({ deleteVoice(app, v, s) }) else null,
-                            onTest = {
-                                app.voice.selectVoice(v.id)
-                                app.voice.speak("Dans 300 mètres, au rond-point, prenez la deuxième sortie.", urgent = true)
-                            },
+                            onTest = { testVoice(app, v.id, s.voiceId, "Dans 300 mètres, au rond-point, prenez la deuxième sortie.") },
                         )
                     }
                     voiceError?.let { Text(it, color = NavColors.Danger) }
+                    Text("Ces voix téléchargées sont aussi utilisables par les autres applications : Paramètres Android › Accessibilité (ou Gestion générale) › Synthèse vocale › Moteur préféré › NavGPS Pro.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
                 }
             }
             // --- Carte ---
@@ -374,9 +396,16 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 }
 
+/** Fait entendre une voix sans changer la voix choisie pour le guidage. */
+private fun testVoice(app: NavGpsApp, id: String, selected: String, text: String) {
+    app.voice.selectVoice(id)
+    app.voice.speak(text, urgent = true)
+    if (id != selected) app.voice.selectVoice(selected)
+}
+
 private fun deleteVoice(app: NavGpsApp, v: VoiceInfo, s: AppSettings) {
     app.voiceStore.delete(v)
-    if (s.voiceId == v.id) app.voice.selectVoice(VoiceCatalog.ANDROID_TTS)
+    if (VoiceCatalog.byId(s.voiceId)?.archive == v.archive) app.voice.selectVoice(VoiceCatalog.ANDROID_TTS)
 }
 
 @Composable

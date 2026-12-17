@@ -9,9 +9,6 @@ import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -30,6 +27,7 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
     private var piper: OfflineTts? = null
     private var piperVoiceId: String? = null
     private var speakerId = 0
+    private var piperInfo: VoiceInfo? = null
     private var androidTts: TextToSpeech? = null
     private var androidReady = false
     private var currentTrack: AudioTrack? = null
@@ -52,36 +50,31 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
         executor.execute { loadVoice(voiceId) }
     }
 
+    /** Voix Android choisie (nom), ou null = voix française par défaut du téléphone. */
+    @Volatile private var androidVoiceName: String? = null
+
     private fun loadVoice(voiceId: String) {
+        androidVoiceName = voiceId.removePrefix(VoiceCatalog.ANDROID_PREFIX).takeIf { voiceId.startsWith(VoiceCatalog.ANDROID_PREFIX) }
         if (voiceId == piperVoiceId && piper != null) return
+        // Autre voix du même modèle (Supertonic, UPMC) : pas besoin de recharger le modèle
+        val same = VoiceCatalog.byId(voiceId)
+        val cur = piperInfo
+        if (same != null && cur != null && piper != null && same.archive == cur.archive) {
+            piperVoiceId = voiceId; speakerId = same.speakerId; piperInfo = same
+            return
+        }
         piper?.release()
         piper = null
         piperVoiceId = null
+        piperInfo = null
         val info = VoiceCatalog.byId(voiceId)
         val dir = info?.let { voiceStore.installedDir(it) }
         if (info != null && dir != null) {
             try {
-                val model = dir.listFiles()?.firstOrNull { it.name.endsWith(".onnx") }
-                    ?: error("modèle .onnx introuvable")
-                val config = OfflineTtsConfig(
-                    model = OfflineTtsModelConfig(
-                        vits = OfflineTtsVitsModelConfig(
-                            model = model.absolutePath,
-                            tokens = File(dir, "tokens.txt").absolutePath,
-                            dataDir = File(dir, "espeak-ng-data").absolutePath,
-                            noiseScale = 0.667f,
-                            noiseScaleW = 0.8f,
-                            lengthScale = 1.0f,
-                        ),
-                        numThreads = 2,
-                        debug = false,
-                        provider = "cpu",
-                    ),
-                    maxNumSentences = 1,
-                )
-                piper = OfflineTts(assetManager = null, config = config)
+                piper = SherpaVoices.create(info, dir)
                 piperVoiceId = voiceId
                 speakerId = info.speakerId
+                piperInfo = info
                 return
             } catch (t: Throwable) {
                 Log.w(TAG, "Voix Piper indisponible, repli sur la synthèse Android", t)
@@ -98,6 +91,26 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
                 androidTts?.language = Locale.FRANCE
                 androidTts?.setAudioAttributes(attributes)
             }
+        }
+    }
+
+    /** Applique la voix Android choisie (sinon voix française par défaut). */
+    private fun applyAndroidVoice(tts: TextToSpeech) {
+        val name = androidVoiceName
+        val v = name?.let { n -> runCatching { tts.voices?.firstOrNull { it.name == n } }.getOrNull() }
+        if (v != null) { if (tts.voice?.name != v.name) runCatching { tts.voice = v } }
+        else if (tts.voice?.locale?.language != "fr") runCatching { tts.language = Locale.FRANCE }
+    }
+
+    /** Voix françaises du moteur de synthèse Android (Google, Samsung…), pour le choix dans Réglages. */
+    fun androidFrenchVoices(onResult: (List<android.speech.tts.Voice>) -> Unit) {
+        executor.execute {
+            ensureAndroidTts()
+            var waited = 0
+            while (!androidReady && waited < 3000) { Thread.sleep(100); waited += 100 }
+            val list = runCatching { androidTts?.voices?.filter { it.locale.language == "fr" && !it.isNetworkConnectionRequired }
+                ?.sortedWith(compareBy({ it.locale.country != "FR" }, { it.name })) }.getOrNull().orEmpty()
+            onResult(list)
         }
     }
 
@@ -118,7 +131,7 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
 
     private fun speakPiper(engine: OfflineTts, text: String, myGen: Long) {
         try {
-            val audio = engine.generate(text = text, sid = speakerId, speed = speed)
+            val audio = piperInfo?.let { SherpaVoices.generate(engine, it, text, speed) } ?: engine.generate(text = text, sid = speakerId, speed = speed)
             if (generation.get() != myGen || audio.samples.isEmpty()) return
             val pcm = toPcm16(audio.samples, volume)
             val track = AudioTrack.Builder()
@@ -157,6 +170,7 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
         var waited = 0
         while (!androidReady && waited < 3000) { Thread.sleep(100); waited += 100 }
         val tts = androidTts ?: return
+        applyAndroidVoice(tts)
         tts.setSpeechRate(speed)
         tts.speak(text, if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "nav-${System.nanoTime()}")
     }
