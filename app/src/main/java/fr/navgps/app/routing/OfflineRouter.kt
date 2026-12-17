@@ -48,7 +48,7 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
 
     @Synchronized
     fun closeDataset(id: String) {
-        engines.remove(id)?.let { e -> synchronized(e) { runCatching { e.close() } } }
+        engines.remove(id)?.let { e -> lockOf(e).withLock { runCatching { e.close() } } }
         engineDirs.remove(id)
     }
 
@@ -88,7 +88,20 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
 
     private fun <T> call(ds: String, f: (ValhallaEngine) -> T): T {
         val e = engines[ds] ?: throw ValhallaError(-1, NO_TILES)
-        return synchronized(e) { f(e) }
+        return lockOf(e).withLock { f(e) }
+    }
+
+    /** Un verrou par moteur (un moteur Valhalla ne sert qu'une requête à la fois). */
+    private val locks = java.util.Collections.synchronizedMap(java.util.WeakHashMap<ValhallaEngine, java.util.concurrent.locks.ReentrantLock>())
+    private fun lockOf(e: ValhallaEngine) = locks.getOrPut(e) { java.util.concurrent.locks.ReentrantLock() }
+    private inline fun <T> java.util.concurrent.locks.ReentrantLock.withLock(f: () -> T): T { lock(); try { return f() } finally { unlock() } }
+
+    /** Comme [call], mais renonce aussitôt si le moteur est occupé par un autre calcul (jamais d'attente). */
+    private fun <T> tryCall(ds: String, f: (ValhallaEngine) -> T): T? {
+        val e = engines[ds] ?: return null
+        val l = lockOf(e)
+        if (!l.tryLock()) return null
+        try { return f(e) } finally { l.unlock() }
     }
 
     /** Régions traversées (un point tous les 3 km) : sert aux données de carrefours. */
@@ -155,7 +168,8 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
     /** Calage d'une position sur la route la plus proche (hors navigation). */
     fun snapToRoad(p: LatLon, mode: TravelMode, regionId: String? = null, maxMeters: Double = 30.0): LatLon? {
         val ds = datasetAt(p) ?: return null
-        val q = runCatching { ValhallaJson.parseSnap(call(ds) { it.traceAttributes(ValhallaJson.snapRequest(p, mode, maxMeters)) }) }.getOrNull() ?: return null
+        // Calage de la position : si le moteur calcule un itinéraire, on n'attend pas (position brute)
+        val q = runCatching { tryCall(ds) { it.traceAttributes(ValhallaJson.snapRequest(p, mode, maxMeters)) }?.let { ValhallaJson.parseSnap(it) } }.getOrNull() ?: return null
         return q.takeIf { Geo.distance(p, it) <= maxMeters }
     }
 

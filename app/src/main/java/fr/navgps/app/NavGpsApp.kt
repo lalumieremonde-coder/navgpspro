@@ -53,6 +53,7 @@ class NavGpsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
+        CrashReporter.watchMainThread(this)
         MapLibre.getInstance(this) // hors ligne : aucune clé, aucun serveur de tuiles
 
         regionBuilder.keepOsm = { mapUpdates.keepOsm }

@@ -27,6 +27,32 @@ object CrashReporter {
         }
     }
 
+    /**
+     * Surveillance du fil principal (celui de la carte) : s'il reste bloqué plus de 4 s, on note ce qu'il faisait
+     * et l'état de la mémoire dans le rapport partageable (au plus 6 fois par lancement).
+     */
+    fun watchMainThread(ctx: Context) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread({
+            var reports = 0
+            while (reports < 6) {
+                val done = java.util.concurrent.atomic.AtomicBoolean(false)
+                val t0 = android.os.SystemClock.uptimeMillis()
+                main.post { done.set(true) }
+                Thread.sleep(4_000)
+                if (!done.get()) {
+                    val trace = android.os.Looper.getMainLooper().thread.stackTrace.take(40).joinToString("\n") { "  at $it" }
+                    val rt = Runtime.getRuntime()
+                    val mem = "mémoire : ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} Mo utilisés / ${rt.maxMemory() / 1_048_576} Mo max"
+                    runCatching { file(ctx).appendText(header(ctx) + "(carte bloquée plus de 4 s, $mem)\n$trace\n\n") }
+                    reports++
+                    while (!done.get()) Thread.sleep(500)
+                    runCatching { file(ctx).appendText("  … débloquée après ${(android.os.SystemClock.uptimeMillis() - t0) / 1000} s\n\n") }
+                } else Thread.sleep(1_000)
+            }
+        }, "navgps-watchdog").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+
     private fun header(ctx: Context): String {
         val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
         return "NavGPS Pro $v · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +

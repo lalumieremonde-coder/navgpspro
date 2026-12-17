@@ -256,6 +256,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         return best?.position ?: if (_state.value.simulating) null else _state.value.location
     }
 
+    private var snapJob: Job? = null
+
     private fun onFix(fix: Fix, fromSimulation: Boolean) {
         if (!fromSimulation) lastRealFix = fix
         if (_state.value.simulating && !fromSimulation) return
@@ -279,14 +281,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     posAnimMs = if (fromSimulation) SIM_TICK_MS else 1000)
             }
         } else {
-            // Hors navigation : calage sur la route la plus proche en voiture et en mouvement
-            var pos = fix.position
-            if (_state.value.mode == TravelMode.CAR && (fix.speedMps ?: 0f) > 3f) {
-                runCatching { g.router.snapToRoad(pos, TravelMode.CAR, maxMeters = 25.0) }.getOrNull()?.let { pos = it }
-            }
+            // Hors navigation : position affichée tout de suite ; calage sur la route la plus proche (voiture en mouvement)
+            // calculé à part, pour ne jamais bloquer la carte
             _state.update {
-                it.copy(location = pos, bearing = fix.bearing?.toDouble() ?: it.bearing,
+                it.copy(location = fix.position, bearing = fix.bearing?.toDouble() ?: it.bearing,
                     speedKmh = ((fix.speedMps ?: 0f) * 3.6f).toInt(), gpsAccuracy = fix.accuracyM)
+            }
+            snapJob?.cancel()
+            if (_state.value.mode == TravelMode.CAR && (fix.speedMps ?: 0f) > 3f) {
+                val raw = fix.position
+                snapJob = viewModelScope.launch {
+                    val snapped = withContext(Dispatchers.Default) { runCatching { g.router.snapToRoad(raw, TravelMode.CAR, maxMeters = 25.0) }.getOrNull() }
+                    if (snapped != null && _state.value.location == raw && engine == null) _state.update { it.copy(location = snapped) }
+                }
             }
         }
     }

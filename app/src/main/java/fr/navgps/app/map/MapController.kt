@@ -154,10 +154,12 @@ class MapController(
         val key = trafficKey?.takeIf { it.isNotBlank() } ?: return
         val enc = java.net.URLEncoder.encode(fr.navgps.app.routing.TrafficCheck.cleanKey(key), "UTF-8")
         val ts = org.maplibre.android.style.sources.TileSet("2.2.0",
-            "https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&key=$enc&style=${if (darkMap) "dark" else "light"}&tileSize=256")
-        ts.minZoom = 6f; ts.maxZoom = 18f
-        s.addSource(org.maplibre.android.style.sources.RasterSource(S_TRAFFIC, ts, 256))
-        val layer = org.maplibre.android.style.layers.RasterLayer(L_TRAFFIC, S_TRAFFIC).withProperties(PF.rasterOpacity(0.85f))
+            "https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&key=$enc&style=${if (darkMap) "dark" else "light"}&tileSize=512")
+        // Grandes tuiles et zoom limité (agrandies au-delà) : beaucoup moins d'images à charger en vue inclinée
+        ts.minZoom = 6f; ts.maxZoom = 14f
+        s.addSource(org.maplibre.android.style.sources.RasterSource(S_TRAFFIC, ts, 512))
+        val layer = org.maplibre.android.style.layers.RasterLayer(L_TRAFFIC, S_TRAFFIC).withProperties(
+            PF.rasterOpacity(0.85f), PF.rasterFadeDuration(0f))
         // Sous l'itinéraire (et les noms), au-dessus des routes
         when {
             s.getLayer(L_ALT_CASE) != null -> s.addLayerBelow(layer, L_ALT_CASE)
