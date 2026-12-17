@@ -359,8 +359,8 @@ fun MapScreen(
         // En navigation : tout en bas à droite, juste au-dessus du bandeau d'arrivée (comme le compteur à gauche),
         // pour ne jamais cacher les panneaux latéraux
         // État de la circulation sur l'itinéraire voiture affiché (si une clé TomTom est enregistrée)
-        LaunchedEffect(state.route, state.screen, settings.tomtomKey) {
-            if (state.screen == Screen.ROUTE_PREVIEW) vm.checkTraffic()
+        LaunchedEffect(state.route, state.screen, settings.tomtomKey, settings.trafficOn) {
+            if (state.screen == Screen.ROUTE_PREVIEW) vm.checkTraffic(on = settings.trafficOn)
         }
         val navFabs = state.screen == Screen.NAVIGATION
         if (state.screen == Screen.BROWSE || navFabs) {

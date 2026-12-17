@@ -1133,6 +1133,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (simulate) startSimulation()
         else if (route.mode == TravelMode.CAR && settings.value.tomtomKey.isNotBlank()) {
             // État de la circulation au départ, puis toutes les 5 minutes tant que le trafic est affiché
+            // (trafic désactivé : checkTraffic n'envoie rien, la boucle attend sans rien envoyer)
             checkTraffic(force = true, speak = true)
             trafficLoop?.cancel()
             trafficLoop = viewModelScope.launch {
@@ -1170,8 +1171,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * Vérifie la circulation sur l'itinéraire voiture affiché (clé TomTom requise, Internet).
      * [force] : nouvelle vérification même si l'itinéraire n'a pas changé.
      */
-    fun checkTraffic(force: Boolean = false, speak: Boolean = false) {
+    fun checkTraffic(force: Boolean = false, speak: Boolean = false, on: Boolean = settings.value.trafficOn) {
         val key = settings.value.tomtomKey
+        // Trafic désactivé : rien n'est envoyé sur Internet
+        if (!on) { stopTrafficChecks(); return }
         val r = _state.value.route ?: return
         if (key.isBlank() || r.mode != TravelMode.CAR) { if (_state.value.traffic != null) _state.update { it.copy(traffic = null, trafficError = null) }; return }
         if (!force && trafficRoute === r && (_state.value.traffic != null || _state.value.trafficChecking)) return
@@ -1188,13 +1191,21 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Coupe toute requête TomTom en cours et efface l'état du trafic. */
+    private fun stopTrafficChecks() {
+        trafficJob?.cancel(); trafficJob = null
+        trafficRoute = null
+        if (_state.value.traffic != null || _state.value.trafficChecking || _state.value.trafficError != null)
+            _state.update { it.copy(traffic = null, trafficChecking = false, trafficError = null) }
+    }
+
     /** Bouton rond « Trafic » : affiche ou masque les couleurs du trafic. Renvoie le message à afficher. */
     fun toggleTraffic(): String {
         val s = settings.value
         if (s.tomtomKey.isBlank()) return "Ajoutez d'abord votre clé TomTom dans Réglages › Trafic en temps réel."
         val on = !s.trafficOn
         viewModelScope.launch { g.settings.setTrafficOn(on) }
-        if (on) checkTraffic(force = true)
+        if (on) checkTraffic(force = true, on = true) else stopTrafficChecks()
         return if (on) "Trafic affiché" else "Trafic masqué"
     }
 
