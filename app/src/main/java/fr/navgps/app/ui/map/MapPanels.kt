@@ -547,18 +547,14 @@ fun RoutePreviewSheet(
                 }
             }
             state.route?.let { r ->
-                val arrival = java.time.LocalTime.now().plusSeconds(r.durationMillis / 1000)
+                // Avec un retard connu (TomTom), l'heure d'arrivée en tient compte
+                val delay = if (r.mode == TravelMode.CAR) state.traffic?.delayMillis?.takeIf { it >= 2 * 60_000 } ?: 0L else 0L
+                val arrival = java.time.LocalTime.now().plusSeconds((r.durationMillis + delay) / 1000)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Arrivée prévue à %02dh%02d".format(arrival.hour, arrival.minute), color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
+                        Text("Arrivée prévue à %02dh%02d".format(arrival.hour, arrival.minute) + (if (delay > 0) " (avec le trafic)" else ""), color = NavColors.Amber, style = MaterialTheme.typography.labelLarge)
                         // Circulation en temps réel (TomTom)
-                        if (r.mode == TravelMode.CAR) when {
-                            state.traffic != null -> Text("🚦 " + state.traffic.label,
-                                color = if (state.traffic.delayMillis < 2 * 60_000) NavColors.Success else if (state.traffic.heavy) NavColors.Danger else NavColors.Amber,
-                                style = MaterialTheme.typography.labelLarge)
-                            state.trafficChecking -> Text("🚦 Vérification de la circulation…", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
-                            state.trafficError != null -> Text("🚦 ${state.trafficError}", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
-                        }
+                        if (r.mode == TravelMode.CAR) TrafficLine(state)
                         if (r.mainRoads) Text("Par les grands axes", color = NavColors.Cyan, style = MaterialTheme.typography.labelSmall)
                         if (state.carOptions.size <= 1) fuelSummary(r, vehicle, state.fuelQuote)?.let {
                             Text("⛽ $it", color = NavColors.Amber, style = MaterialTheme.typography.labelSmall)
@@ -706,6 +702,19 @@ private fun RouteOptionRow(r: fr.navgps.app.routing.Route, info: fr.navgps.app.r
 }
 
 
+/** Retard dû à la circulation (TomTom) sur l'itinéraire affiché, ou état de la vérification. */
+@Composable
+private fun TrafficLine(state: MapUiState) {
+    val t = state.traffic
+    when {
+        t != null -> Text("🚦 " + t.label,
+            color = if (t.delayMillis < 2 * 60_000) NavColors.Success else if (t.heavy) NavColors.Danger else NavColors.Amber,
+            style = MaterialTheme.typography.labelLarge)
+        state.trafficChecking -> Text("🚦 Vérification de la circulation…", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
+        state.trafficError != null -> Text("🚦 ${state.trafficError}", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
 /** Panneau replié : la carte reste visible pour étudier l'itinéraire choisi (comme Maps). */
 @Composable
 private fun CollapsedRouteBar(
@@ -721,6 +730,7 @@ private fun CollapsedRouteBar(
                     if (r != null) {
                         val parts = listOfNotNull(Format.durationShort(r.durationMillis), Format.distanceShort(r.distanceMeters), r.label.takeIf { it.isNotEmpty() })
                         Text(parts.joinToString(" · "), color = NavColors.Cyan, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        if (r.mode == TravelMode.CAR) TrafficLine(state)
                         fuelSummary(r, vehicle, state.fuelQuote)?.let { Text("⛽ $it", color = NavColors.Amber, style = MaterialTheme.typography.labelSmall) }
                         val info = state.routeInfos[state.mode]
                         val facts = listOfNotNull(if (r.mode == TravelMode.CAR) fr.navgps.app.routing.TripFacts.tolls(info, tollRate) else null,

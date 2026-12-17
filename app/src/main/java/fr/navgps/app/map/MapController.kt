@@ -145,18 +145,19 @@ class MapController(
     fun setTraffic(key: String?) {
         if (released || key == trafficKey) return
         trafficKey = key
-        style?.let { installTraffic(it) }
+        style?.let { runCatching { installTraffic(it) } }
     }
 
     private fun installTraffic(s: Style) {
         s.getLayer(L_TRAFFIC)?.let { s.removeLayer(it) }
+        s.getLayer(L_TRAFFIC_JAM)?.let { s.removeLayer(it) }
         s.getSource(S_TRAFFIC)?.let { s.removeSource(it) }
         val key = trafficKey?.takeIf { it.isNotBlank() } ?: return
         val enc = java.net.URLEncoder.encode(fr.navgps.app.routing.TrafficCheck.cleanKey(key), "UTF-8")
         // Tuiles vectorielles TomTom : de fines lignes colorées le long des routes (nettes à tous les zooms)
         val ts = org.maplibre.android.style.sources.TileSet("2.2.0",
             "https://api.tomtom.com/maps/orbis/traffic/flow/vector/tile/{z}/{x}/{y}?apiVersion=2&key=$enc")
-        ts.minZoom = 5f; ts.maxZoom = 18f
+        ts.minZoom = 0f; ts.maxZoom = 18f
         s.addSource(org.maplibre.android.style.sources.VectorSource(S_TRAFFIC, ts))
         val speed = Expression.toNumber(Expression.get("relative_speed"))
         val color = Expression.switchCase(
@@ -168,20 +169,41 @@ class MapController(
         val layer = LineLayer(L_TRAFFIC, S_TRAFFIC).withProperties(
             PF.lineColor(color),
             PF.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
-                Expression.stop(8, 1.2f), Expression.stop(13, 2.5f), Expression.stop(17, 4.5f), Expression.stop(20, 7f))),
+                Expression.stop(4, 0.8f), Expression.stop(8, 1.2f), Expression.stop(13, 2.5f), Expression.stop(17, 4.5f), Expression.stop(20, 7f))),
             // Chaque sens de circulation de son côté de la route
             PF.lineOffset(Expression.interpolate(Expression.linear(), Expression.zoom(),
                 Expression.stop(12, 0.8f), Expression.stop(17, 3f), Expression.stop(20, 5f))),
             PF.lineOpacity(0.9f), PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND),
         )
         layer.sourceLayer = "Traffic flow"
-        // Petites rues seulement de près
-        layer.minZoom = 6f
-        // Sous l'itinéraire (et les noms), au-dessus des routes
+        // Sous l'itinéraire (et les noms), au-dessus des routes. Visible à tous les zooms :
+        // vue d'ensemble d'un long trajet comprise (TomTom n'y envoie que les grands axes).
         when {
             s.getLayer(L_ALT_CASE) != null -> s.addLayerBelow(layer, L_ALT_CASE)
             s.getLayer("label-first") != null -> s.addLayerBelow(layer, "label-first")
             else -> s.addLayer(layer)
+        }
+        // Ralentissements et bouchons redessinés PAR-DESSUS l'itinéraire, sinon la ligne bleue
+        // du trajet les cache : on voit ainsi l'état du trafic sur tout le parcours avant de partir.
+        val jam = LineLayer(L_TRAFFIC_JAM, S_TRAFFIC).withProperties(
+            PF.lineColor(color),
+            PF.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(4, 2.5f), Expression.stop(8, 3.5f), Expression.stop(13, 5f), Expression.stop(17, 7f), Expression.stop(20, 10f))),
+            PF.lineOffset(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(12, 0f), Expression.stop(17, 3f), Expression.stop(20, 5f))),
+            PF.lineOpacity(0.95f), PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        jam.sourceLayer = "Traffic flow"
+        jam.setFilter(Expression.any(
+            Expression.has("road_closure"),
+            Expression.all(Expression.has("relative_speed"), Expression.lt(speed, Expression.literal(0.75))),
+        ))
+        runCatching {
+            when {
+                s.getLayer(L_ALT_LABEL) != null -> s.addLayerBelow(jam, L_ALT_LABEL)
+                s.getLayer("label-first") != null -> s.addLayerBelow(jam, "label-first")
+                else -> s.addLayer(jam)
+            }
         }
     }
 
@@ -531,6 +553,7 @@ class MapController(
         private const val L_ALT_CASE = "nav-route-alt-case"
         private const val S_TRAFFIC = "navgps-traffic"
         private const val L_TRAFFIC = "navgps-traffic"
+        private const val L_TRAFFIC_JAM = "navgps-traffic-jam"
         private const val L_ALT_LABEL = "nav-route-labels"
         private const val S_LABELS = "nav-route-labels"
         private const val L_ROUTE_GLOW = "nav-route-glow"
