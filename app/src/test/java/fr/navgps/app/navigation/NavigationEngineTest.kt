@@ -99,4 +99,28 @@ class NavigationEngineTest {
         assertEquals(0, run(true))
         assertEquals(0, run(false)) // en guidage réel non plus : le cap départage l'aller du retour
     }
+    /**
+     * Carte « figée » : un point GPS bruité tombe plus près du retour d'une épingle à cheveux ; le suivi ne doit pas
+     * sauter en avant et rester bloqué là-bas (la voiture affichée ne bougeait plus pendant des minutes).
+     */
+    @Test fun noisyFixDoesNotJumpAhead() {
+        val pts = ArrayList<LatLon>()
+        for (i in 0..50) pts += LatLon(43.6 + i * 0.0001, 1.44)
+        for (i in 50 downTo 0) pts += LatLon(43.6 + i * 0.0001, 1.44012)
+        val r = route(pts)
+        val e = NavigationEngine(r)
+        var t = 1_000_000L
+        var d = 0.0
+        var worst = 0.0
+        while (d < 450) {
+            var p = Geo.pointAt(r.points, r.cumulative, d)
+            // un point sur 4 décalé de 7 m vers le retour (bruit GPS)
+            if ((d / 14).toInt() % 4 == 2) p = LatLon(p.lat, p.lon + 0.000088)
+            val out = e.update(Fix(p, null, 14f, 8f, t)) { }
+            worst = maxOf(worst, kotlin.math.abs(out.alongMeters - d))
+            t += 1000; d += 14.0
+        }
+        println("écart max du suivi : ${worst.toInt()} m")
+        assertTrue("suivi parti à ${worst.toInt()} m", worst < 60)
+    }
 }
