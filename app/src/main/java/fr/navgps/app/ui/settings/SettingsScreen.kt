@@ -295,7 +295,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                     OutlinedTextField(
                         value = key, onValueChange = { key = it.trim(); saved = false }, singleLine = true,
                         label = { Text("Clé TomTom") },
-                        supportingText = { if (saved) Text("Enregistrée.") },
+                        supportingText = {
+                            val n = fr.navgps.app.routing.TrafficCheck.cleanKey(key).length
+                            if (n > 0) Text((if (saved) "Enregistrée · " else "") + "$n caractères" + if (n == 32) " ✓" else " (une clé TomTom en a 32)")
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text("Enregistrer la clé", color = NavColors.Orange, fontWeight = FontWeight.Bold,

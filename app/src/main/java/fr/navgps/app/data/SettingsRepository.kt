@@ -128,7 +128,7 @@ class SettingsRepository(private val context: Context) {
         ),
         bikeSetup = fr.navgps.app.ride.BikeSetup.decode(this[K.bikeSetup]),
         autoRecordBike = this[K.autoRecord] ?: true,
-        tomtomKey = this[K.tomtomKey] ?: "",
+        tomtomKey = fr.navgps.app.routing.TrafficCheck.cleanKey(this[K.tomtomKey] ?: ""),
         trafficOn = this[K.trafficOn] ?: false,
     )
 
@@ -160,7 +160,7 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setBikeSetup(v: fr.navgps.app.ride.BikeSetup) = context.dataStore.edit { it[K.bikeSetup] = v.encode() }
     suspend fun setAutoRecordBike(v: Boolean) = context.dataStore.edit { it[K.autoRecord] = v }
-    suspend fun setTomtomKey(v: String) = context.dataStore.edit { it[K.tomtomKey] = v.trim() }
+    suspend fun setTomtomKey(v: String) = context.dataStore.edit { it[K.tomtomKey] = fr.navgps.app.routing.TrafficCheck.cleanKey(v) }
     suspend fun setTrafficOn(v: Boolean) = context.dataStore.edit { it[K.trafficOn] = v }
     suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
 }

@@ -152,7 +152,7 @@ class MapController(
         s.getLayer(L_TRAFFIC)?.let { s.removeLayer(it) }
         s.getSource(S_TRAFFIC)?.let { s.removeSource(it) }
         val key = trafficKey?.takeIf { it.isNotBlank() } ?: return
-        val enc = java.net.URLEncoder.encode(key, "UTF-8")
+        val enc = java.net.URLEncoder.encode(fr.navgps.app.routing.TrafficCheck.cleanKey(key), "UTF-8")
         val ts = org.maplibre.android.style.sources.TileSet("2.2.0",
             "https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&key=$enc&style=${if (darkMap) "dark" else "light"}&tileSize=256")
         ts.minZoom = 6f; ts.maxZoom = 18f

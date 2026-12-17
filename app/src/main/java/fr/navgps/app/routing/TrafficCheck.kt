@@ -29,31 +29,64 @@ data class TrafficStatus(
  * Seules les coordonnées du trajet et la clé sont envoyées.
  */
 object TrafficCheck {
+    /** Garde seulement les caractères d'une clé (lettres, chiffres) : espaces, retours à la ligne, guillemets retirés. */
+    fun cleanKey(k: String) = k.filter { it.isLetterOrDigit() && it.code < 128 }
+
     fun check(key: String, route: Route): TrafficStatus? {
-        if (key.isBlank() || route.points.size < 2) return null
+        val k = cleanKey(key)
+        if (k.isEmpty() || route.points.size < 2) return null
         // TomTom accepte jusqu'à 150 points : départ, quelques points de passage (tous les ~1/8 du trajet), arrivée
         val pts = route.points
         val picks = (0..8).map { pts[((pts.size - 1) * it / 8.0).toInt()] }.distinct()
         val locs = picks.joinToString(":") { "%.6f,%.6f".format(java.util.Locale.ROOT, it.lat, it.lon) }
-        val url = "https://api.tomtom.com/routing/1/calculateRoute/$locs/json?key=${URLEncoder.encode(key.trim(), "UTF-8")}" +
+        val enc = URLEncoder.encode(k, "UTF-8")
+        // Clés récentes : API « Orbis » ; anciennes clés : Routing v1. On essaie l'une puis l'autre.
+        val orbis = "https://api.tomtom.com/maps/orbis/routing/calculateRoute/$locs/json?apiVersion=2&key=$enc&traffic=live&travelMode=car&routeType=fastest"
+        val legacy = "https://api.tomtom.com/routing/1/calculateRoute/$locs/json?key=$enc" +
             "&traffic=true&travelMode=car&routeType=fastest&computeTravelTimeFor=all&routeRepresentation=summaryOnly"
+        val first = get(orbis)
+        val res = if (first.first == 200) first else get(legacy).takeIf { it.first == 200 } ?: first
+        if (res.first != 200) throw IllegalStateException(errorText(res.first, res.second, k.length))
+        return parse(res.second)
+    }
+
+    private fun get(url: String): Pair<Int, String> {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000; readTimeout = 15_000
+            connectTimeout = 10_000; readTimeout = 20_000
             setRequestProperty("User-Agent", "NavGPS")
         }
         try {
-            if (c.responseCode != 200) throw IllegalStateException(
-                if (c.responseCode == 403 || c.responseCode == 401) "Clé TomTom refusée" else "TomTom : erreur ${c.responseCode}")
-            return parse(c.inputStream.bufferedReader().readText())
+            val code = c.responseCode
+            val body = runCatching { (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText() }.getOrNull() ?: ""
+            return code to body
         } finally { c.disconnect() }
+    }
+
+    /** Message clair selon la réponse de TomTom (le détail renvoyé par TomTom est ajouté s'il existe). */
+    fun errorText(code: Int, body: String, keyLength: Int): String {
+        val detail = runCatching {
+            val o = org.json.JSONObject(body)
+            o.optJSONObject("detailedError")?.optString("message")?.ifBlank { null }
+                ?: o.optJSONObject("error")?.optString("description")?.ifBlank { null }
+                ?: o.optString("errorText").ifBlank { null }
+                ?: o.optString("message").ifBlank { null }
+        }.getOrNull() ?: Regex("<h1>(.*?)</h1>").find(body)?.groupValues?.get(1)
+        val base = when (code) {
+            401, 403 -> if (keyLength != 32) "Clé TomTom refusée : elle doit faire 32 caractères (la vôtre en a $keyLength)"
+                else "Clé TomTom refusée (erreur $code)"
+            429 -> "TomTom : quota du jour atteint, réessayez plus tard"
+            else -> "TomTom : erreur $code"
+        }
+        return base + (detail?.take(80)?.let { " · $it" } ?: "")
     }
 
     fun parse(json: String): TrafficStatus? {
         val s = org.json.JSONObject(json).optJSONArray("routes")?.optJSONObject(0)?.optJSONObject("summary") ?: return null
         val live = s.optLong("travelTimeInSeconds", -1)
         if (live < 0) return null
-        val free = s.optLong("noTrafficTravelTimeInSeconds", live)
-        val delay = s.optLong("trafficDelayInSeconds", (live - free).coerceAtLeast(0))
+        val delay = s.optLong("trafficDelayInSeconds", -1).let { d ->
+            if (d >= 0) d else (live - s.optLong("noTrafficTravelTimeInSeconds", live)).coerceAtLeast(0) }
+        val free = s.optLong("noTrafficTravelTimeInSeconds", (live - delay).coerceAtLeast(0))
         return TrafficStatus(live * 1000, free * 1000, delay * 1000)
     }
 }
