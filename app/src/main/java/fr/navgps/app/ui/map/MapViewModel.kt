@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -106,6 +107,8 @@ data class MapUiState(
     val modesLoading: Set<TravelMode> = emptySet(),
     /** Prix du carburant près du départ (flux officiel, gardé hors ligne). */
     val fuelQuote: fr.navgps.app.data.FuelQuote? = null,
+    /** Prix du carburant de « Ma voiture » aux stations et aires du trajet (flux officiel), par position. */
+    val poiPrices: Map<LatLon, Double> = emptyMap(),
     /** Étapes entre le départ et la destination, dans l'ordre. */
     val stops: List<Place> = emptyList(),
     /** Arrêts choisis avant le départ (station, borne, aire) : durée et but, par position. */
@@ -507,7 +510,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         g.places.addHistory(p)
         // Nouvelle destination après un trajet : le départ de l'ancien trajet est oublié (retour à « Ma position »).
         // Un départ choisi juste avant (« Partir d'ici ») est gardé.
-        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, favoriteId = null, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null,
+        _state.update { it.copy(screen = Screen.PLACE, selected = p, selectedAddress = null, routes = emptyMap(), routeError = null, placeWarning = null, stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, favoriteId = null, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null, poiPrices = emptyMap(),
             origin = if (it.hasTrip) null else it.origin, originWarning = if (it.hasTrip) null else it.originWarning,
             carOptions = emptyList(), optionInfos = emptyList(), routeInfos = emptyMap(), previewCollapsed = false) }
         checkCoverage(p, origin = false)
@@ -553,7 +556,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val extras = f.stopExtras.associate { LatLon(it.lat, it.lon) to StopExtra(it.pauseMinutes, it.purpose, it.place) }
         _state.update { it.copy(origin = origin, selected = dest, selectedAddress = null, mode = f.travelMode ?: it.mode, query = "", results = emptyList(),
             nearbyCategory = null, routes = emptyMap(), placeWarning = null, originWarning = null,
-            stops = stops, stopExtras = extras, stopsAsked = extras.isNotEmpty(), favoriteId = f.id, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null) }
+            stops = stops, stopExtras = extras, stopsAsked = extras.isNotEmpty(), favoriteId = f.id, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null, poiPrices = emptyMap()) }
         checkCoverage(dest, origin = false)
         origin?.let { checkCoverage(it, origin = true) }
         // Itinéraires mémorisés avec le favori : rien à recalculer si l'on part du même endroit
@@ -911,6 +914,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(optionInfos = infos,
                     routeInfos = if (s.routes[TravelMode.CAR]?.let { sameTrack(it, route) } == true) s.routeInfos + (TravelMode.CAR to info) else s.routeInfos)
             }
+            if (_state.value.routes[TravelMode.CAR]?.let { sameTrack(it, route) } == true) loadPoiPrices(info)
             persistFavoriteTrip()
         }
     }
@@ -961,7 +965,30 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     optionInfos = if (it == TravelMode.CAR) s.carOptions.mapIndexed { i, o -> if (sameTrack(o, route)) info else s.optionInfos.getOrNull(i) } else s.optionInfos)
             }
             then(info)
+            if (it == TravelMode.CAR) loadPoiPrices(info)
             persistFavoriteTrip()
+        }
+    }
+
+    /**
+     * Prix station par station : chaque station ou aire avec carburant du trajet est rapprochée de la station
+     * la plus proche du flux officiel. Téléchargement seulement avant le départ (jamais pendant le guidage).
+     */
+    private fun loadPoiPrices(info: fr.navgps.app.routing.RouteInfo) {
+        val key = settings.value.vehicle?.energy?.priceKey ?: return
+        val pois = (info.fuel + info.areas).filter { p -> p.kind == "fuel" || 'F' in p.services }
+        if (pois.isEmpty()) return
+        val allowNetwork = _state.value.screen != Screen.NAVIGATION
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    val idx = g.fuelPrices.nationalIndex(allowNetwork) ?: return@runCatching emptyMap()
+                    pois.mapNotNull { p ->
+                        idx.priceNear(p.location, key, if (p.kind == "fuel") 300.0 else 600.0)?.let { p.location to it }
+                    }.toMap()
+                }.getOrDefault(emptyMap())
+            }
+            if (found.isNotEmpty()) _state.update { it.copy(poiPrices = it.poiPrices + found) }
         }
     }
 
@@ -1029,11 +1056,32 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val route = s.route
         val info = route?.let { s.routeInfos[it.mode] }
+        // Infos du trajet (stations, aires) pas encore prêtes, par exemple juste après le choix d'un parking qui
+        // recalcule l'itinéraire : on les attend (30 s au plus) pour proposer quand même les arrêts.
+        if (route != null && route.mode == TravelMode.CAR && route.distanceMeters > 30_000 && info == null && !s.stopsAsked && !waitingInfo) {
+            waitingInfo = true
+            viewModelScope.launch {
+                kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                    _state.first { st -> st.screen != Screen.ROUTE_PREVIEW || st.routeInfos[TravelMode.CAR] != null }
+                }
+                waitingInfo = false
+                val st = _state.value
+                val cur = st.route
+                if (st.screen == Screen.ROUTE_PREVIEW && cur != null) {
+                    if (st.routeInfos[cur.mode] != null) requestStart(simulate) else startNavigation(simulate)
+                }
+            }
+            return
+        }
+        if (waitingInfo) return
         val worth = route != null && route.mode == TravelMode.CAR && route.distanceMeters > 30_000 && info != null && info.hasPoiData &&
             (info.fuel.isNotEmpty() || info.areas.isNotEmpty() || info.chargingOnRoute.isNotEmpty() || info.nearbyCharging.isNotEmpty())
         if (!worth || s.stopsAsked) { startNavigation(simulate); return }
         _state.update { it.copy(stopAsk = simulate) }
     }
+
+    /** Départ en attente des infos du trajet (voir requestStart). */
+    private var waitingInfo = false
 
     /**
      * Parkings les plus proches de la destination (à pied), calculés en arrière-plan dès que l'itinéraire voiture
@@ -1236,7 +1284,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun clearTrip() {
         routeGen++
         stopNavigation()
-        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null, favoriteId = null, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null) }
+        _state.update { it.copy(screen = Screen.BROWSE, routes = emptyMap(), carOptions = emptyList(), optionInfos = emptyList(), selected = null, origin = null, results = emptyList(), query = "", stops = emptyList(), stopExtras = emptyMap(), stopsAsked = false, stopAsk = null, pendingStart = null, favoriteId = null, parkingOptions = emptyList(), parkingFor = null, parkingLoading = false, parkingAsk = null, parkingAsked = false, parking = null, finalDestination = null, poiPrices = emptyMap()) }
     }
 
     fun setFollowing(f: Boolean) = _state.update { it.copy(following = f) }

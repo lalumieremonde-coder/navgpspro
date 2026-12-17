@@ -65,6 +65,10 @@ fun StopsDialog(
     onSkip: () -> Unit,
     onConfirm: (List<fr.navgps.app.ui.map.StopChoice>) -> Unit,
     onDismiss: () -> Unit,
+    /** Prix du carburant de « Ma voiture » par station (vide : pas de prix connus). */
+    prices: Map<fr.navgps.app.core.LatLon, Double> = emptyMap(),
+    /** Clé du carburant dans le flux officiel (« gazole »…). */
+    priceKey: String? = null,
 ) {
     val departMillis = remember { System.currentTimeMillis() }
     var step by remember { mutableIntStateOf(1) }
@@ -124,7 +128,8 @@ fun StopsDialog(
                     }
                     val list = (if (lpgOnly) fuels.filter { it.hasLpg } + info.nearbyLpg else fuels).sortedBy { it.atMeters }
                     if (list.isEmpty()) item { Text("Aucune station GPL sur le trajet.", color = NavColors.TextDim) }
-                    list.forEach { p -> item { Choice(p, p.name.ifBlank { "Station-service" }, fuelPick == p, clock(p.atMeters)) { fuelPick = if (fuelPick == p) null else p } } }
+                    list.forEach { p -> item { Choice(p, p.name.ifBlank { "Station-service" }, fuelPick == p, clock(p.atMeters),
+                        price = priceText(prices, priceKey, p, lpgOnly)) { fuelPick = if (fuelPick == p) null else p } } }
                 }
                 if (wantCharge) {
                     item { Header("Recharge électrique · ${minutesText(chargeMinutes)}", Icons.Filled.EvStation, EvColor) }
@@ -132,7 +137,8 @@ fun StopsDialog(
                 }
                 if (wantRest) {
                     item { Header("Aire de repos · pause de ${minutesText(restMinutes)}", Icons.Filled.LocalCafe, NavColors.Success) }
-                    areas.forEach { p -> item { Choice(p, p.name.ifBlank { if (p.kind == "services") "Aire de services" else "Aire de repos" }, restPick == p, clock(p.atMeters)) { restPick = if (restPick == p) null else p } } }
+                    areas.forEach { p -> item { Choice(p, p.name.ifBlank { if (p.kind == "services") "Aire de services" else "Aire de repos" }, restPick == p, clock(p.atMeters),
+                        price = priceText(prices, priceKey, p, false)) { restPick = if (restPick == p) null else p } } }
                 }
             }
         },
@@ -222,9 +228,17 @@ private fun DurationPicker(title: String, value: Int, presets: List<Int>, onChan
     }
 }
 
+/** « Gazole 1,869 € » pour une station du trajet, si son prix est connu (pas en mode « GPL seulement », sauf voiture au GPL). */
+private fun priceText(prices: Map<fr.navgps.app.core.LatLon, Double>, key: String?, p: RoutePoi, lpgOnly: Boolean): String? {
+    key ?: return null
+    if (lpgOnly && key != "gplc") return null
+    val v = prices[p.location] ?: return null
+    return "${fr.navgps.app.data.FuelPrices.fuelName(key)} " + "%.3f €".format(java.util.Locale.FRANCE, v)
+}
+
 /** Un lieu au choix : nom, adresse ou localité, « 115 km · vers 11h05 ». */
 @Composable
-private fun Choice(p: RoutePoi, title: String, selected: Boolean, clock: String, onClick: () -> Unit) {
+private fun Choice(p: RoutePoi, title: String, selected: Boolean, clock: String, price: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
         .background(if (selected) NavColors.Orange.copy(alpha = 0.16f) else NavColors.Surface.copy(alpha = 0.5f))
         .clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -240,6 +254,7 @@ private fun Choice(p: RoutePoi, title: String, selected: Boolean, clock: String,
             if (p.detail.isNotBlank() && p.kind == "charging") Text(p.detail, color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             val off = if (p.offsetMeters > 150) " · à ${fr.navgps.app.navigation.Format.distanceShort(p.offsetMeters)} de la route" else ""
             Text("${"%.0f".format(p.atMeters / 1000)} km du départ · vers $clock$off", color = NavColors.Amber, style = MaterialTheme.typography.labelMedium)
+            if (price != null) Text("⛽ $price", color = NavColors.Success, style = MaterialTheme.typography.labelLarge)
         }
         Box(Modifier.size(4.dp))
     }

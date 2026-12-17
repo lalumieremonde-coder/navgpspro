@@ -321,7 +321,7 @@ fun MapScreen(
                     }
                     if (state.offRoute == null && (stops.isNotEmpty() || tolls.isNotEmpty() || dangers.isNotEmpty())) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (stops.isNotEmpty()) UpcomingStopsPanel(stops, stopsCollapsed) { stopsCollapsed = !stopsCollapsed }
+                            if (stops.isNotEmpty()) UpcomingStopsPanel(stops, stopsCollapsed, state.poiPrices, settings.vehicle?.energy?.priceKey) { stopsCollapsed = !stopsCollapsed }
                             if (tolls.isNotEmpty()) UpcomingTollsPanel(tolls, settings.tollRatePerKm.toDouble(), tollsCollapsed) { tollsCollapsed = !tollsCollapsed }
                             if (dangers.isNotEmpty()) UpcomingDangersPanel(dangers, settings.dangerZones, dangersCollapsed) { dangersCollapsed = !dangersCollapsed }
                         }
@@ -465,7 +465,8 @@ fun MapScreen(
         if (state.stopAsk != null) {
             val r = state.route
             val inf = r?.let { state.routeInfos[it.mode] }
-            if (r != null && inf != null) StopsDialog(r, inf, onSkip = vm::skipStops, onConfirm = vm::applyStops, onDismiss = vm::dismissStops)
+            if (r != null && inf != null) StopsDialog(r, inf, onSkip = vm::skipStops, onConfirm = vm::applyStops, onDismiss = vm::dismissStops,
+                prices = state.poiPrices, priceKey = settings.vehicle?.energy?.priceKey)
         }
         if (showInfo && state.screen == Screen.ROUTE_PREVIEW) RouteInfoDialog(
             info = state.routeInfos[state.mode], mainRoads = state.route?.mainRoads == true,

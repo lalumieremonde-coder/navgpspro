@@ -75,7 +75,71 @@ class FuelPrices(private val context: Context, private val http: OkHttpClient) {
             .put("data", JSONObject().put("results", arr)).toString())
     }
 
+    // --- Prix station par station sur tout le trajet (toute la France) ---
+
+    private val nationalFile get() = File(context.filesDir, "fuel_prices_fr.json")
+    @Volatile private var national: PriceIndex? = null
+
+    /**
+     * Prix de toutes les stations de France (≈ 350 Ko compressés), gardés 6 h sur le téléphone. Sans réseau,
+     * on garde la dernière liste téléchargée (même ancienne, ses prix restent indicatifs : voir [PriceIndex.at]).
+     */
+    fun nationalIndex(allowNetwork: Boolean): PriceIndex? {
+        national?.let { if (!allowNetwork || System.currentTimeMillis() - it.at < MAX_AGE_MS) return it }
+        if (national == null) runCatching {
+            if (nationalFile.exists()) national = PriceIndex(parseArray(nationalFile.readText()), nationalFile.lastModified())
+        }
+        national?.let { if (!allowNetwork || System.currentTimeMillis() - it.at < MAX_AGE_MS) return it }
+        if (allowNetwork) runCatching {
+            val url = "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json" +
+                "?select=id,geom,gazole_prix,sp95_prix,e10_prix,sp98_prix,e85_prix,gplc_prix"
+            http.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { r ->
+                if (!r.isSuccessful) error("Prix des carburants : erreur ${r.code}")
+                val text = r.body?.string() ?: ""
+                val list = parseArray(text)
+                if (list.size > 100) {
+                    val tmp = File(nationalFile.path + ".tmp")
+                    tmp.writeText(text); tmp.renameTo(nationalFile)
+                    national = PriceIndex(list, System.currentTimeMillis())
+                }
+            }
+        }
+        return national
+    }
+
+    /** Stations rangées par cases d'environ 1 km pour retrouver vite la plus proche d'un point. */
+    class PriceIndex(stations: List<Station>, val at: Long) {
+        private val grid = HashMap<Long, MutableList<Station>>()
+        init { for (st in stations) grid.getOrPut(cell(st.location.lat, st.location.lon)) { ArrayList() } += st }
+        private fun cell(lat: Double, lon: Double) = (Math.floor(lat / STEP).toLong() shl 32) xor (Math.floor(lon / STEP).toLong() and 0xffffffffL)
+
+        /** Prix du carburant [key] à la station la plus proche de [p] (à moins de [maxMeters]), ou null. */
+        fun priceNear(p: LatLon, key: String, maxMeters: Double): Double? {
+            var best: Double? = null; var bestD = maxMeters
+            val la = Math.floor(p.lat / STEP).toLong(); val lo = Math.floor(p.lon / STEP).toLong()
+            for (i in -1L..1L) for (j in -1L..1L) {
+                val list = grid[((la + i) shl 32) xor ((lo + j) and 0xffffffffL)] ?: continue
+                for (st in list) {
+                    val price = st.prices[key] ?: continue
+                    val d = Geo.distance(p, st.location)
+                    if (d <= bestD) { bestD = d; best = price }
+                }
+            }
+            return best
+        }
+
+        companion object { const val STEP = 0.01 }
+    }
+
     companion object {
+        /** Liste exportée (tableau JSON) du flux officiel. */
+        fun parseArray(json: String): List<Station> = parseResults(JSONArray(json))
+
+        /** Nom court du carburant : « Gazole », « SP95-E10 »… */
+        fun fuelName(key: String) = when (key) {
+            "gazole" -> "Gazole"; "sp95" -> "SP95"; "e10" -> "SP95-E10"; "sp98" -> "SP98"; "e85" -> "E85"; "gplc" -> "GPL"; else -> key
+        }
+
         const val RADIUS_M = 10_000
         const val MAX_AGE_MS = 6 * 3600_000L
         val KEYS = listOf("gazole", "sp95", "e10", "sp98", "e85", "gplc")
@@ -83,7 +147,10 @@ class FuelPrices(private val context: Context, private val http: OkHttpClient) {
         /** Lecture tolérante de la réponse (champs « geom » ou « latitude/longitude » ×100 000, prix nombre ou texte). */
         fun parse(json: String): List<Station> {
             val root = JSONObject(json)
-            val arr = root.optJSONArray("results") ?: return emptyList()
+            return parseResults(root.optJSONArray("results") ?: return emptyList())
+        }
+
+        private fun parseResults(arr: JSONArray): List<Station> {
             val out = ArrayList<Station>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
