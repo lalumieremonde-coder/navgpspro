@@ -486,7 +486,8 @@ fun timeAt(route: fr.navgps.app.routing.Route, meters: Double): Long {
 
 @Composable
 fun UpcomingStopsPanel(stops: List<UpcomingStop>, collapsed: Boolean,
-    prices: Map<fr.navgps.app.core.LatLon, Double> = emptyMap(), priceKey: String? = null, onToggle: () -> Unit) {
+    prices: Map<fr.navgps.app.core.LatLon, Double> = emptyMap(), priceKey: String? = null,
+    index: fr.navgps.app.data.FuelPrices.PriceIndex? = null, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier.clip(shape).background(NavColors.Glass).border(1.dp, NavColors.GlassBorder, shape)
@@ -503,7 +504,11 @@ fun UpcomingStopsPanel(stops: List<UpcomingStop>, collapsed: Boolean,
                 if (collapsed) "Déplier" else "Replier", tint = NavColors.Cyan, modifier = Modifier.size(22.dp))
         }
         if (!collapsed) stops.forEach { s ->
-            val price = priceKey?.let { k -> prices[s.poi.location]?.let { "${fr.navgps.app.data.FuelPrices.fuelName(k)} " + "%.3f €".format(java.util.Locale.FRANCE, it) } }
+            val p = s.poi
+            val sellsFuel = p.kind == "fuel" || 'F' in p.services
+            val price = if (!sellsFuel) null else
+                index?.priceText(p.location, p.kind == "fuel", priceKey)
+                    ?: priceKey?.let { k -> prices[p.location]?.let { "${fr.navgps.app.data.FuelPrices.fuelName(k)} " + "%.3f €".format(java.util.Locale.FRANCE, it) } }
             StopRow(s, price)
         }
     }

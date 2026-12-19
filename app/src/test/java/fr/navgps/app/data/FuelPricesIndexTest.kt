@@ -27,4 +27,16 @@ class FuelPricesIndexTest {
         assertEquals(1.099, idx.priceNear(LatLon(47.2601, 5.9241), "gplc", 600.0)!!, 1e-9)
         assertEquals("Gazole", FuelPrices.fuelName("gazole"))
     }
+
+    /** Panneau de droite : prix de « Ma voiture », sinon les carburants de la station ; rien si aucune station proche. */
+    @Test
+    fun priceTextFallsBackToStationFuels() {
+        val idx = FuelPrices.PriceIndex(FuelPrices.parseArray(sample), 0)
+        val p = LatLon(43.6170, 1.4215)
+        assertEquals("Gazole 1,869 €", idx.priceText(p, true, "gazole"))
+        assertEquals("Gazole 1,869 € · SP95-E10 1,837 €", idx.priceText(p, true, "gplc"))
+        assertEquals("Gazole 1,869 € · SP95-E10 1,837 €", idx.priceText(p, true, null))
+        assertNull(idx.priceText(p, true, "gplc", onlyKey = true))
+        assertNull(idx.priceText(LatLon(43.64, 1.4215), true, "gazole"))
+    }
 }

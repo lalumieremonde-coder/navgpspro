@@ -60,7 +60,8 @@ object RouteWeatherCheck {
     }
 
     fun url(points: List<LatLon>, days: Int): String {
-        fun f(v: Double) = "%.4f".format(Locale.ROOT, v)
+        // Arrondi à 0,01° (environ 1 km) : la prévision ne change pas, et ni le départ ni l'arrivée exacts ne sont transmis
+        fun f(v: Double) = "%.2f".format(Locale.ROOT, v)
         return "https://api.open-meteo.com/v1/forecast?latitude=" + points.joinToString(",") { f(it.lat) } +
             "&longitude=" + points.joinToString(",") { f(it.lon) } +
             "&hourly=weather_code,precipitation,temperature_2m,wind_gusts_10m,visibility,snowfall" +
@@ -74,7 +75,7 @@ object RouteWeatherCheck {
         val lastPass = passAt(at.last())
         val days = (((lastPass - System.currentTimeMillis()) / 86_400_000L) + 2).toInt().coerceIn(1, 7)
         val c = (URL(url(pts, days)).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000; readTimeout = 20_000; setRequestProperty("User-Agent", "NavGPS")
+            connectTimeout = 10_000; readTimeout = 20_000; setRequestProperty("User-Agent", "NavGPS"); useCaches = false
         }
         val body = try {
             if (c.responseCode != 200) error("Météo : erreur ${c.responseCode}")

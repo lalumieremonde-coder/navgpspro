@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Traffic
@@ -441,6 +442,7 @@ fun MapFabs(
     modifier: Modifier, following: Boolean, map3d: Boolean, showRegions: Boolean, headingUp: Boolean = false,
     onRecenter: () -> Unit, onToggle3d: () -> Unit, onRegions: () -> Unit,
     traffic: Boolean = false, onTraffic: () -> Unit = {},
+    weather: Boolean = false, onWeather: (() -> Unit)? = null,
     muted: Boolean = false, onVolume: (() -> Unit)? = null,
     extra: (@Composable () -> Unit)? = null,
 ) {
@@ -455,6 +457,8 @@ fun MapFabs(
         }
         // Trafic en temps réel : un appui l'affiche, un autre le masque
         RoundFab(Icons.Filled.Traffic, if (traffic) "Masquer le trafic" else "Afficher le trafic", active = traffic, onClick = onTraffic)
+        // Météo sur le trajet : un appui l'active, un autre la coupe (coupée = aucune connexion météo)
+        if (onWeather != null) RoundFab(Icons.Filled.Cloud, if (weather) "Couper la météo" else "Activer la météo", active = weather, onClick = onWeather)
         RoundFab(Icons.Filled.ViewInAr, if (map3d) "3D" else "2D", active = map3d, onClick = onToggle3d)
         if (showRegions) RoundFab(Icons.Filled.Download, "Cartes", onClick = onRegions)
         // Gris : la carte ne suit pas · bleu + cible : suit, nord en haut · bleu + flèche : suit, sens de la marche

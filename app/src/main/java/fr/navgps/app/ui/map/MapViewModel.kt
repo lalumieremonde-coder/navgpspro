@@ -114,6 +114,8 @@ data class MapUiState(
     val fuelQuote: fr.navgps.app.data.FuelQuote? = null,
     /** Prix du carburant de « Ma voiture » aux stations et aires du trajet (flux officiel), par position. */
     val poiPrices: Map<LatLon, Double> = emptyMap(),
+    /** Prix de toutes les stations de France (flux officiel, gardé 6 h hors ligne) : prix lus station par station à l'affichage. */
+    val fuelIndex: fr.navgps.app.data.FuelPrices.PriceIndex? = null,
     /** Étapes entre le départ et la destination, dans l'ordre. */
     val stops: List<Place> = emptyList(),
     /** Arrêts choisis avant le départ (station, borne, aire) : durée et but, par position. */
@@ -246,6 +248,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         // l'origine (calcul, trajet favori mémorisé, choix d'une autre option, recalcul en route)
         viewModelScope.launch {
             _state.map { it.routeInfos[TravelMode.CAR] }.distinctUntilChanged().collect { info -> if (info != null) loadPoiPrices(info) }
+        }
+        // Prix des stations (panneau de droite, choix des arrêts) : dès qu'un trajet existe, quel que soit l'écran
+        viewModelScope.launch {
+            _state.map { it.routes.isNotEmpty() to it.screen }.distinctUntilChanged().collect { (has, _) -> if (has) ensureFuelIndex() }
         }
         // Météo sur le trajet : seulement si l'option est activée (sinon aucune connexion), pour l'itinéraire affiché
         viewModelScope.launch {
@@ -1078,7 +1084,26 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * Prix station par station : chaque station ou aire avec carburant du trajet est rapprochée de la station
      * la plus proche du flux officiel. Téléchargement seulement avant le départ (jamais pendant le guidage).
      */
+    private var fuelIndexJob: Job? = null
+
+    /**
+     * Charge le fichier national des prix (déjà téléchargé : lu sur le téléphone ; sinon ou s'il a plus de 6 h,
+     * téléchargé une fois, en arrière-plan, sans gêner le guidage). Rien de personnel n'est envoyé.
+     */
+    private fun ensureFuelIndex() {
+        val cur = _state.value.fuelIndex
+        if (cur != null && System.currentTimeMillis() - cur.at < fr.navgps.app.data.FuelPrices.MAX_AGE_MS) return
+        if (fuelIndexJob?.isActive == true) return
+        fuelIndexJob = viewModelScope.launch {
+            // En navigation, nouveau téléchargement seulement s'il n'y a encore aucun fichier
+            val allowNetwork = _state.value.screen != Screen.NAVIGATION || cur == null
+            val idx = withContext(Dispatchers.IO) { runCatching { g.fuelPrices.nationalIndex(allowNetwork) }.getOrNull() }
+            if (idx != null && idx !== _state.value.fuelIndex) _state.update { it.copy(fuelIndex = idx) }
+        }
+    }
+
     private fun loadPoiPrices(info: fr.navgps.app.routing.RouteInfo) {
+        ensureFuelIndex()
         val key = settings.value.vehicle?.energy?.priceKey ?: return
         val pois = (info.fuel + info.areas).filter { p -> p.kind == "fuel" || 'F' in p.services }
         if (pois.isEmpty()) return
@@ -1497,6 +1522,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             g.voice.speak(fr.navgps.app.routing.RoadworksCheck.phrase(w, d), urgent = false, maxAgeMs = 15_000)
             break
         }
+    }
+
+    /** Bouton rond « Météo » : active ou coupe la météo sur le trajet (coupée : plus aucune connexion météo). */
+    fun toggleWeather(): String {
+        val on = !settings.value.weatherOn
+        viewModelScope.launch { g.settings.setWeatherOn(on) }
+        if (!on) dismissWeatherAlert()
+        return if (on) "Météo sur le trajet activée" else "Météo coupée : plus aucune connexion pour la météo"
     }
 
     /** « Vous avez parcouru 12,4 kilomètres en 18 minutes. » */

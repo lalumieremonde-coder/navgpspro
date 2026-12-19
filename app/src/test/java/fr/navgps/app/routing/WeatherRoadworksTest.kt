@@ -60,7 +60,7 @@ class WeatherRoadworksTest {
         assertTrue(w.summary.isNotBlank())
         // L'URL envoie seulement les positions
         val u = RouteWeatherCheck.url(pts, 2)
-        assertTrue(u.startsWith("https://api.open-meteo.com/v1/forecast?latitude=43.6000,44.3500&longitude=1.4400,2.5700"))
+        assertTrue(u.startsWith("https://api.open-meteo.com/v1/forecast?latitude=43.60,44.35&longitude=1.44,2.57"))
     }
 
     @Test fun samplePointsEvery10km() {

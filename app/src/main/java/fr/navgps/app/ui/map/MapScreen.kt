@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -330,7 +331,7 @@ fun MapScreen(
                     }
                     if (state.offRoute == null && (stops.isNotEmpty() || tolls.isNotEmpty() || dangers.isNotEmpty())) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (stops.isNotEmpty()) UpcomingStopsPanel(stops, stopsCollapsed, state.poiPrices, settings.vehicle?.energy?.priceKey) { stopsCollapsed = !stopsCollapsed }
+                            if (stops.isNotEmpty()) UpcomingStopsPanel(stops, stopsCollapsed, state.poiPrices, settings.vehicle?.energy?.priceKey, state.fuelIndex) { stopsCollapsed = !stopsCollapsed }
                             if (tolls.isNotEmpty()) UpcomingTollsPanel(tolls, settings.tollRatePerKm.toDouble(), tollsCollapsed) { tollsCollapsed = !tollsCollapsed }
                             if (dangers.isNotEmpty()) UpcomingDangersPanel(dangers, settings.dangerZones, dangersCollapsed) { dangersCollapsed = !dangersCollapsed }
                         }
@@ -391,6 +392,8 @@ fun MapScreen(
                 onRegions = onOpenRegions,
                 traffic = settings.trafficOn && settings.tomtomKey.isNotBlank(),
                 onTraffic = { android.widget.Toast.makeText(context, vm.toggleTraffic(), android.widget.Toast.LENGTH_SHORT).show() },
+                weather = settings.weatherOn,
+                onWeather = { android.widget.Toast.makeText(context, vm.toggleWeather(), android.widget.Toast.LENGTH_SHORT).show() },
                 muted = !settings.voiceEnabled,
                 onVolume = { showVolume = true },
                 extra = if (state.screen == Screen.NAVIGATION && state.simulating) {
@@ -401,11 +404,15 @@ fun MapScreen(
 
         // Aperçu de l'itinéraire : bouton Trafic en haut à droite (le trafic s'affiche aussi sur la carte d'ensemble)
         if (state.screen == Screen.ROUTE_PREVIEW) {
-            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 14.dp)) {
+            Column(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 RoundFab(androidx.compose.material.icons.Icons.Filled.Traffic,
                     if (settings.trafficOn) "Masquer le trafic" else "Afficher le trafic",
                     active = settings.trafficOn && settings.tomtomKey.isNotBlank()) {
                     android.widget.Toast.makeText(context, vm.toggleTraffic(), android.widget.Toast.LENGTH_SHORT).show()
+                }
+                RoundFab(androidx.compose.material.icons.Icons.Filled.Cloud,
+                    if (settings.weatherOn) "Couper la météo" else "Activer la météo", active = settings.weatherOn) {
+                    android.widget.Toast.makeText(context, vm.toggleWeather(), android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -477,7 +484,7 @@ fun MapScreen(
             val r = state.route
             val inf = r?.let { state.routeInfos[it.mode] }
             if (r != null && inf != null) StopsDialog(r, inf, onSkip = vm::skipStops, onConfirm = vm::applyStops, onDismiss = vm::dismissStops,
-                prices = state.poiPrices, priceKey = settings.vehicle?.energy?.priceKey)
+                prices = state.poiPrices, priceKey = settings.vehicle?.energy?.priceKey, index = state.fuelIndex)
         }
         if (showInfo && state.screen == Screen.ROUTE_PREVIEW) RouteInfoDialog(
             info = state.routeInfos[state.mode], mainRoads = state.route?.mainRoads == true,

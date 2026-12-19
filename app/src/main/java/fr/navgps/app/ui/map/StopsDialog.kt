@@ -69,6 +69,8 @@ fun StopsDialog(
     prices: Map<fr.navgps.app.core.LatLon, Double> = emptyMap(),
     /** Clé du carburant dans le flux officiel (« gazole »…). */
     priceKey: String? = null,
+    /** Prix de toutes les stations (flux officiel). */
+    index: fr.navgps.app.data.FuelPrices.PriceIndex? = null,
 ) {
     val departMillis = remember { System.currentTimeMillis() }
     var step by remember { mutableIntStateOf(1) }
@@ -129,7 +131,7 @@ fun StopsDialog(
                     val list = (if (lpgOnly) fuels.filter { it.hasLpg } + info.nearbyLpg else fuels).sortedBy { it.atMeters }
                     if (list.isEmpty()) item { Text("Aucune station GPL sur le trajet.", color = NavColors.TextDim) }
                     list.forEach { p -> item { Choice(p, p.name.ifBlank { "Station-service" }, fuelPick == p, clock(p.atMeters),
-                        price = priceText(prices, priceKey, p, lpgOnly)) { fuelPick = if (fuelPick == p) null else p } } }
+                        price = priceText(prices, priceKey, p, lpgOnly, index)) { fuelPick = if (fuelPick == p) null else p } } }
                 }
                 if (wantCharge) {
                     item { Header("Recharge électrique · ${minutesText(chargeMinutes)}", Icons.Filled.EvStation, EvColor) }
@@ -138,7 +140,7 @@ fun StopsDialog(
                 if (wantRest) {
                     item { Header("Aire de repos · pause de ${minutesText(restMinutes)}", Icons.Filled.LocalCafe, NavColors.Success) }
                     areas.forEach { p -> item { Choice(p, p.name.ifBlank { if (p.kind == "services") "Aire de services" else "Aire de repos" }, restPick == p, clock(p.atMeters),
-                        price = priceText(prices, priceKey, p, false)) { restPick = if (restPick == p) null else p } } }
+                        price = priceText(prices, priceKey, p, false, index)) { restPick = if (restPick == p) null else p } } }
                 }
             }
         },
@@ -229,7 +231,13 @@ private fun DurationPicker(title: String, value: Int, presets: List<Int>, onChan
 }
 
 /** « Gazole 1,869 € » pour une station du trajet, si son prix est connu (pas en mode « GPL seulement », sauf voiture au GPL). */
-private fun priceText(prices: Map<fr.navgps.app.core.LatLon, Double>, key: String?, p: RoutePoi, lpgOnly: Boolean): String? {
+private fun priceText(prices: Map<fr.navgps.app.core.LatLon, Double>, key: String?, p: RoutePoi, lpgOnly: Boolean,
+                      index: fr.navgps.app.data.FuelPrices.PriceIndex? = null): String? {
+    if (p.kind != "fuel" && 'F' !in p.services && p.kind != "lpg") return null
+    if (index != null) {
+        val k = if (lpgOnly) "gplc" else key
+        index.priceText(p.location, p.kind == "fuel" || p.kind == "lpg", k, onlyKey = lpgOnly)?.let { return it }
+    }
     key ?: return null
     if (lpgOnly && key != "gplc") return null
     val v = prices[p.location] ?: return null

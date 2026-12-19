@@ -128,6 +128,34 @@ class FuelPrices(private val context: Context, private val http: OkHttpClient) {
             return best
         }
 
+        /** Station la plus proche de [p] (à moins de [maxMeters]) ; avec [key], seulement une station qui vend ce carburant. */
+        fun stationNear(p: LatLon, maxMeters: Double, key: String? = null): Station? {
+            var best: Station? = null; var bestD = maxMeters
+            val la = Math.floor(p.lat / STEP).toLong(); val lo = Math.floor(p.lon / STEP).toLong()
+            for (i in -1L..1L) for (j in -1L..1L) {
+                val list = grid[((la + i) shl 32) xor ((lo + j) and 0xffffffffL)] ?: continue
+                for (st in list) {
+                    if (key != null && st.prices[key] == null) continue
+                    val d = Geo.distance(p, st.location)
+                    if (d <= bestD) { bestD = d; best = st }
+                }
+            }
+            return best
+        }
+
+        /**
+         * Texte de prix d'une station ou aire du trajet : le carburant de « Ma voiture » s'il y est vendu,
+         * sinon les deux premiers carburants affichés par la station (« Gazole 1,869 € · SP95-E10 1,799 € »).
+         */
+        fun priceText(p: LatLon, isStation: Boolean, key: String?, onlyKey: Boolean = false): String? {
+            val r = if (isStation) 300.0 else 600.0
+            if (key != null) stationNear(p, r, key)?.prices?.get(key)?.let { return "${fuelName(key)} " + "%.3f €".format(java.util.Locale.FRANCE, it) }
+            if (onlyKey) return null
+            val st = stationNear(p, r) ?: return null
+            return st.prices.entries.sortedBy { KEYS.indexOf(it.key) }.take(2)
+                .joinToString(" · ") { "${fuelName(it.key)} " + "%.3f €".format(java.util.Locale.FRANCE, it.value) }
+        }
+
         companion object { const val STEP = 0.01 }
     }
 
