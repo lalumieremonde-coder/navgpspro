@@ -1436,10 +1436,33 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val first = !weatherChecked
         weatherChecked = true
         val base = timeAt(r, along)
+        fun keyOf(z: fr.navgps.app.routing.WeatherZone): String {
+            val at = Geo.pointAt(r.points, r.cumulative, z.startMeters)
+            return "${z.kind}:${"%.1f".format(java.util.Locale.ROOT, at.lat)},${"%.1f".format(java.util.Locale.ROOT, at.lon)}"
+        }
+        // Au démarrage du guidage : avertissement rouge et annonce de toutes les zones à venir
+        if (first) {
+            val ahead = w.zones.filter { it.endMeters > along }
+            if (ahead.isNotEmpty()) {
+                val shown = ahead.take(3)
+                val spoken = "Météo défavorable sur le trajet : " + shown.joinToString(", puis ") { z ->
+                    if (z.startMeters <= along) "${z.kind.spoken} dès maintenant"
+                    else "${z.kind.spoken} dans ${Format.distanceSpoken(z.startMeters - along)}"
+                } + (if (ahead.size > 3) ", et d'autres zones plus loin." else ".")
+                val banner = "Météo défavorable : " + shown.joinToString(" · ") { z ->
+                    if (z.startMeters <= along) "${z.kind.label} ici" else "${z.kind.label} km ${((z.startMeters - along) / 1000).toInt().coerceAtLeast(1)}"
+                } + (if (ahead.size > 3) " · +${ahead.size - 3}" else "")
+                // Déjà dites : la zone où l'on est et celles qui commencent dans moins de 5 min (les autres seront annoncées 5 min avant)
+                for (z in ahead) if (z.startMeters <= along || (timeAt(r, z.startMeters) - base) / 1000 <= 330) {
+                    weatherAnnounced += keyOf(z); weatherKindAt[z.kind] = System.currentTimeMillis()
+                }
+                showWeatherAlert(banner, spoken, s.soundWeather)
+                return
+            }
+        }
         for (z in w.zones) {
             if (z.endMeters <= along) continue
-            val at = Geo.pointAt(r.points, r.cumulative, z.startMeters)
-            val key = "${z.kind}:${"%.1f".format(java.util.Locale.ROOT, at.lat)},${"%.1f".format(java.util.Locale.ROOT, at.lon)}"
+            val key = keyOf(z)
             if (key in weatherAnnounced) continue
             val inside = z.startMeters <= along
             val secs = (timeAt(r, z.startMeters) - base) / 1000

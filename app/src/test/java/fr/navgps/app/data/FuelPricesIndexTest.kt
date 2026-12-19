@@ -37,6 +37,9 @@ class FuelPricesIndexTest {
         assertEquals("Gazole 1,869 € · SP95-E10 1,837 €", idx.priceText(p, true, "gplc"))
         assertEquals("Gazole 1,869 € · SP95-E10 1,837 €", idx.priceText(p, true, null))
         assertNull(idx.priceText(p, true, "gplc", onlyKey = true))
-        assertNull(idx.priceText(LatLon(43.64, 1.4215), true, "gazole"))
+        // ~1 km : prix probable de la station officielle, marqué « ≈ » ; au-delà : prix non publié
+        assertEquals("≈ Gazole 1,869 €", idx.priceText(LatLon(43.6250, 1.4215), true, "gazole"))
+        assertEquals("Prix non publié", idx.priceText(LatLon(43.64, 1.4215), true, "gazole"))
+        assertNull(idx.priceText(LatLon(43.64, 1.4215), true, "gazole", onlyKey = true))
     }
 }

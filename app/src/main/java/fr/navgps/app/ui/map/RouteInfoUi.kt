@@ -509,6 +509,7 @@ fun UpcomingStopsPanel(stops: List<UpcomingStop>, collapsed: Boolean,
             val price = if (!sellsFuel) null else
                 index?.priceText(p.location, p.kind == "fuel", priceKey)
                     ?: priceKey?.let { k -> prices[p.location]?.let { "${fr.navgps.app.data.FuelPrices.fuelName(k)} " + "%.3f €".format(java.util.Locale.FRANCE, it) } }
+                    ?: if (index == null) "Prix : fichier des prix pas encore chargé" else null
             StopRow(s, price)
         }
     }

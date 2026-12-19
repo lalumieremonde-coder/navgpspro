@@ -132,7 +132,8 @@ class FuelPrices(private val context: Context, private val http: OkHttpClient) {
         fun stationNear(p: LatLon, maxMeters: Double, key: String? = null): Station? {
             var best: Station? = null; var bestD = maxMeters
             val la = Math.floor(p.lat / STEP).toLong(); val lo = Math.floor(p.lon / STEP).toLong()
-            for (i in -1L..1L) for (j in -1L..1L) {
+            val n = Math.ceil(maxMeters / (STEP * 111_000.0 * Math.cos(Math.toRadians(p.lat)).coerceAtLeast(0.2))).toLong().coerceIn(1L, 5L)
+            for (i in -n..n) for (j in -n..n) {
                 val list = grid[((la + i) shl 32) xor ((lo + j) and 0xffffffffL)] ?: continue
                 for (st in list) {
                     if (key != null && st.prices[key] == null) continue
@@ -148,15 +149,20 @@ class FuelPrices(private val context: Context, private val http: OkHttpClient) {
          * sinon les deux premiers carburants affichés par la station (« Gazole 1,869 € · SP95-E10 1,799 € »).
          */
         fun priceText(p: LatLon, isStation: Boolean, key: String?, onlyKey: Boolean = false): String? {
-            val r = if (isStation) 300.0 else 600.0
-            if (key != null) stationNear(p, r, key)?.prices?.get(key)?.let { return "${fuelName(key)} " + "%.3f €".format(java.util.Locale.FRANCE, it) }
-            if (onlyKey) return null
-            val st = stationNear(p, r) ?: return null
-            return st.prices.entries.sortedBy { KEYS.indexOf(it.key) }.take(2)
-                .joinToString(" · ") { "${fuelName(it.key)} " + "%.3f €".format(java.util.Locale.FRANCE, it.value) }
+            fun eur(v: Double) = "%.3f €".format(java.util.Locale.FRANCE, v)
+            fun others(st: Station) = st.prices.entries.sortedBy { KEYS.indexOf(it.key) }.take(2).joinToString(" · ") { "${fuelName(it.key)} ${eur(it.value)}" }
+            val near = if (isStation) 300.0 else 600.0
+            // 1) Station officielle à côté du point OpenStreetMap
+            if (key != null) stationNear(p, near, key)?.prices?.get(key)?.let { return "${fuelName(key)} ${eur(it)}" }
+            if (!onlyKey) stationNear(p, near)?.let { return others(it) }
+            // 2) Stations de campagne : la position officielle est souvent celle de l'adresse, à quelques centaines de mètres
+            val far = FAR_METERS
+            if (key != null) stationNear(p, far, key)?.prices?.get(key)?.let { return "≈ ${fuelName(key)} ${eur(it)}" }
+            if (!onlyKey) stationNear(p, far)?.let { return "≈ " + others(it) }
+            return if (onlyKey) null else "Prix non publié"
         }
 
-        companion object { const val STEP = 0.01 }
+        companion object { const val STEP = 0.01; const val FAR_METERS = 1_100.0 }
     }
 
     companion object {
