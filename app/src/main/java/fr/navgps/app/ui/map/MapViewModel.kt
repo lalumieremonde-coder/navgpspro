@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -227,6 +229,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             queryFlow.debounce(180).collectLatest { q -> runSearch(q) }
         }
         g.location.lastKnown()?.let { f -> _state.update { it.copy(location = f.position) } }
+        // Prix du carburant aux stations : chaque fois que les infos du trajet voiture changent, quelle qu'en soit
+        // l'origine (calcul, trajet favori mémorisé, choix d'une autre option, recalcul en route)
+        viewModelScope.launch {
+            _state.map { it.routeInfos[TravelMode.CAR] }.distinctUntilChanged().collect { info -> if (info != null) loadPoiPrices(info) }
+        }
     }
 
     // ---------- Localisation ----------
@@ -961,7 +968,6 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(optionInfos = infos,
                     routeInfos = if (s.routes[TravelMode.CAR]?.let { sameTrack(it, route) } == true) s.routeInfos + (TravelMode.CAR to info) else s.routeInfos)
             }
-            if (_state.value.routes[TravelMode.CAR]?.let { sameTrack(it, route) } == true) loadPoiPrices(info)
             persistFavoriteTrip()
         }
     }
@@ -1012,7 +1018,6 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     optionInfos = if (it == TravelMode.CAR) s.carOptions.mapIndexed { i, o -> if (sameTrack(o, route)) info else s.optionInfos.getOrNull(i) } else s.optionInfos)
             }
             then(info)
-            if (it == TravelMode.CAR) loadPoiPrices(info)
             persistFavoriteTrip()
         }
     }
