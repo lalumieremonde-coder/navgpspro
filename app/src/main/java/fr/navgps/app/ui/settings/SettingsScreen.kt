@@ -72,7 +72,7 @@ import fr.navgps.app.voice.VoiceInfo
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenTrips: () -> Unit = {}) {
     val app = LocalContext.current.applicationContext as NavGpsApp
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -90,6 +90,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = NavColors.Cyan) }
                     Text("Réglages", style = MaterialTheme.typography.headlineMedium)
+                }
+            }
+            // --- Journal des trajets ---
+            item {
+                GlassPanel(Modifier.fillMaxWidth().clickable(onClick = onOpenTrips), padding = 18.dp, elevation = 8.dp) {
+                    Column {
+                        Text("Mes trajets", style = MaterialTheme.typography.titleMedium, color = NavColors.Text)
+                        Text("Journal des trajets (date, heures, distance, durée), export et import Excel / CSV ›",
+                            color = NavColors.Cyan, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
             // --- Véhicule ---
@@ -235,6 +245,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                         valueRange = 0.7f..1.4f, steps = 6,
                         colors = SliderDefaults.colors(thumbColor = NavColors.Cyan, activeTrackColor = NavColors.Electric),
                     )
+                    Text("Volume de la voix : ${(s.voiceVolume * 100).toInt()} %", color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                    Slider(
+                        value = s.voiceVolume, onValueChange = { v -> app.voice.volume = v; scope.launch { app.settings.setVoiceVolume(v) } },
+                        valueRange = 0.3f..2f,
+                        onValueChangeFinished = { app.voice.speak("Volume du guidage.") },
+                        colors = SliderDefaults.colors(thumbColor = NavColors.Cyan, activeTrackColor = NavColors.Electric),
+                    )
                     Text(
                         "Voix neuronales Piper : réalistes, téléchargées une fois puis utilisées sans Internet.",
                         color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium,
@@ -289,6 +306,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                     voiceError?.let { Text(it, color = NavColors.Danger) }
                     Text("Ces voix téléchargées sont aussi utilisables par les autres applications : Paramètres Android › Accessibilité (ou Gestion générale) › Synthèse vocale › Moteur préféré › NavGPS Pro.",
                         color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            // --- Sons des alertes ---
+            item {
+                Section("Sons des alertes") {
+                    Text("30 sons intégrés, un son du téléphone ou votre propre fichier audio.", color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                    SoundRow("Zones de danger et radars", s.soundDanger) { v -> scope.launch { app.settings.setSoundDanger(v) } }
+                    SoundRow("Excès de vitesse", s.soundSpeed) { v -> scope.launch { app.settings.setSoundSpeed(v) } }
+                    SoundRow("Perte du signal GPS", s.soundGps) { v -> scope.launch { app.settings.setSoundGps(v) } }
+                    ToggleRow("Alerte quand le signal GPS est perdu", s.gpsLostAlert, "Bandeau rouge clignotant, son toutes les 30 s pendant le guidage.") { v -> scope.launch { app.settings.setGpsLostAlert(v) } }
                 }
             }
             // --- Carte ---

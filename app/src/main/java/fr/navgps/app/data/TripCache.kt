@@ -32,8 +32,8 @@ data class CachedTrip(
 object TripCache {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; allowSpecialFloatingPointValues = true }
 
-    // "-2" : depuis 1.5.1 (angles des ronds-points, nombre de voies) ; les anciens fichiers sont recalculés.
-    private fun file(dir: File, id: String) = File(File(dir, "trajets"), "$id-2.json.gz")
+    // "-3" : depuis 1.8.0 (fin des ronds-points, virages retirés) ; les anciens fichiers sont recalculés.
+    private fun file(dir: File, id: String) = File(File(dir, "trajets"), "$id-3.json.gz")
 
     fun save(dir: File, id: String, trip: CachedTrip) {
         runCatching {

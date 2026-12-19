@@ -47,6 +47,7 @@ class NavGpsApp : Application() {
     val voice by lazy { VoiceGuide(this, voiceStore) }
     val location by lazy { LocationProvider(this) }
     val places by lazy { fr.navgps.app.data.PlacesStore(this) }
+    val tripLog by lazy { fr.navgps.app.data.TripLog(this) }
     val fuelPrices by lazy { fr.navgps.app.data.FuelPrices(this, http) }
     val coverage by lazy { fr.navgps.app.data.RegionCoverage(this, regions) }
 
@@ -77,6 +78,9 @@ class NavGpsApp : Application() {
                     voice.speed = rate
                     voice.selectVoice(id)
                 }
+        }
+        appScope.launch {
+            settings.settings.map { it.voiceVolume }.distinctUntilChanged().collect { voice.volume = it }
         }
     }
 

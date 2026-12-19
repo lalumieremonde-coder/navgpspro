@@ -114,26 +114,62 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
         }
     }
 
+    /** Numéro de la dernière annonce urgente : les annonces ordinaires plus anciennes, pas encore dites, sont abandonnées. */
+    private val lastUrgentSeq = AtomicLong(-1)
+    private val seqCounter = AtomicLong(0)
+
     /**
-     * Prononce [text]. Une annonce urgente interrompt l'annonce en cours ;
-     * sinon elle est mise en file d'attente.
+     * Prononce [text]. Une annonce n'est JAMAIS coupée par la suivante : elles sont dites l'une après l'autre.
+     * Une annonce urgente (consigne immédiate) passe avant les annonces ordinaires encore en attente, qui sont
+     * abandonnées ; une annonce qui attend depuis plus de [maxAgeMs] n'est plus d'actualité et n'est pas dite.
      */
-    fun speak(text0: String, urgent: Boolean = false) {
+    fun speak(text0: String, urgent: Boolean = false, maxAgeMs: Long = 15_000) {
         if (!enabled || text0.isBlank()) return
         val text = fr.navgps.app.navigation.SpeechText.forSpeech(text0)
-        val myGen = if (urgent) generation.incrementAndGet().also { stopCurrent() } else generation.get()
+        val myGen = generation.get()
+        val seq = seqCounter.incrementAndGet()
+        if (urgent) lastUrgentSeq.set(seq)
+        val queuedAt = System.currentTimeMillis()
         executor.execute {
-            if (generation.get() != myGen) return@execute // annulée par une annonce plus urgente
+            if (generation.get() != myGen) return@execute // tout a été arrêté (fin du guidage…)
+            if (!urgent && lastUrgentSeq.get() > seq) return@execute // dépassée par une consigne immédiate
+            if (System.currentTimeMillis() - queuedAt > maxAgeMs) return@execute // plus d'actualité
             val engine = piper
-            if (engine != null) speakPiper(engine, text, myGen) else speakAndroid(text, urgent)
+            if (engine != null) speakPiper(engine, text, myGen) else speakAndroid(text, myGen)
         }
+    }
+
+    /**
+     * Son d'alerte, dans la même file que les annonces : il ne coupe pas une phrase en cours,
+     * et la phrase qui l'accompagne suit juste après.
+     */
+    fun playSound(id: String, maxAgeMs: Long = 10_000) {
+        if (!enabled || id == "none") return
+        val myGen = generation.get()
+        val queuedAt = System.currentTimeMillis()
+        executor.execute {
+            if (generation.get() != myGen || System.currentTimeMillis() - queuedAt > maxAgeMs) return@execute
+            runCatching {
+                audioManager.requestAudioFocus(focusRequest)
+                AlertSounds.playBlocking(context, id, volume.coerceAtMost(1f))
+                audioManager.abandonAudioFocusRequest(focusRequest)
+            }
+        }
+    }
+
+    /** Gain des voix téléchargées : le niveau est d'abord normalisé (crête à 90 %), puis multiplié par [volume]. */
+    private fun gainFor(samples: FloatArray): Float {
+        var peak = 0f
+        for (v in samples) { val a = kotlin.math.abs(v); if (a > peak) peak = a }
+        val norm = if (peak > 0.01f) (0.9f / peak).coerceIn(1f, 4f) else 1f
+        return norm * volume
     }
 
     private fun speakPiper(engine: OfflineTts, text: String, myGen: Long) {
         try {
             val audio = piperInfo?.let { SherpaVoices.generate(engine, it, text, speed) } ?: engine.generate(text = text, sid = speakerId, speed = speed)
             if (generation.get() != myGen || audio.samples.isEmpty()) return
-            val pcm = toPcm16(audio.samples, volume)
+            val pcm = toPcm16(audio.samples, gainFor(audio.samples))
             val track = AudioTrack.Builder()
                 .setAudioAttributes(attributes)
                 .setAudioFormat(
@@ -150,7 +186,7 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
             currentTrack = track
             audioManager.requestAudioFocus(focusRequest)
             track.play()
-            // Attendre la fin de la lecture (ou une interruption)
+            // Attendre la fin de la lecture (ou un arrêt complet)
             val durationMs = pcm.size * 1000L / audio.sampleRate
             val end = System.currentTimeMillis() + durationMs + 150
             while (System.currentTimeMillis() < end && generation.get() == myGen) Thread.sleep(40)
@@ -160,11 +196,15 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
             audioManager.abandonAudioFocusRequest(focusRequest)
         } catch (t: Throwable) {
             Log.w(TAG, "Erreur Piper, repli Android", t)
-            speakAndroid(text, true)
+            speakAndroid(text, myGen)
         }
     }
 
-    private fun speakAndroid(text: String, urgent: Boolean) {
+    /** Renforcement du volume de la voix Android (au-delà de 100 %). */
+    private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
+    private var sessionId = 0
+
+    private fun speakAndroid(text: String, myGen: Long) {
         ensureAndroidTts()
         // Attendre l'initialisation du moteur (au plus 3 s)
         var waited = 0
@@ -172,7 +212,23 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
         val tts = androidTts ?: return
         applyAndroidVoice(tts)
         tts.setSpeechRate(speed)
-        tts.speak(text, if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "nav-${System.nanoTime()}")
+        val params = android.os.Bundle()
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume.coerceIn(0f, 1f))
+        if (volume > 1f) runCatching {
+            if (sessionId == 0) sessionId = audioManager.generateAudioSessionId()
+            if (enhancer == null) enhancer = android.media.audiofx.LoudnessEnhancer(sessionId)
+            enhancer?.setTargetGain(((volume - 1f) * 1500).toInt().coerceIn(0, 1500))
+            enhancer?.enabled = true
+            params.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sessionId)
+        }
+        tts.speak(text, TextToSpeech.QUEUE_ADD, params, "nav-${System.nanoTime()}")
+        // Attendre la fin de la phrase avant la suivante (elle n'est jamais coupée)
+        val start = System.currentTimeMillis()
+        Thread.sleep(150)
+        while (generation.get() == myGen && System.currentTimeMillis() - start < 30_000) {
+            if (!tts.isSpeaking && System.currentTimeMillis() - start > 600) break
+            Thread.sleep(50)
+        }
     }
 
     private fun stopCurrent() {
@@ -199,7 +255,10 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
     private fun toPcm16(samples: FloatArray, gain: Float): ShortArray {
         val out = ShortArray(samples.size)
         for (i in samples.indices) {
-            val v = (samples[i] * gain).coerceIn(-1f, 1f)
+            var v = samples[i] * gain
+            // Limiteur doux : au-delà de 80 %, on arrondit les crêtes au lieu de les écrêter (pas de grésillement)
+            val a = kotlin.math.abs(v)
+            if (a > 0.8f) v = kotlin.math.sign(v) * (0.8f + 0.2f * kotlin.math.tanh((a - 0.8f) / 0.2f))
             out[i] = (v * Short.MAX_VALUE).toInt().toShort()
         }
         return out

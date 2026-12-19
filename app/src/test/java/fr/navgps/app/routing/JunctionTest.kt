@@ -150,7 +150,7 @@ class JunctionTest {
         while (dz < 400) {
             val out = engZ.update(fr.navgps.app.navigation.Fix(Geo.pointAt(r1.points, r1.cumulative, dz), 0f, 10f, 4f, (dz * 100).toLong())) {
                 if (it is fr.navgps.app.navigation.NavEvent.Speak) saidZ += it.text
-                if (it is fr.navgps.app.navigation.NavEvent.Beep) beeps++
+                if (it is fr.navgps.app.navigation.NavEvent.Beep || it is fr.navgps.app.navigation.NavEvent.Sound) beeps++
             }
             if (out.dangerZoneRemaining != null) zoneSeen = true
             assertNull(out.nextCameraMeters)

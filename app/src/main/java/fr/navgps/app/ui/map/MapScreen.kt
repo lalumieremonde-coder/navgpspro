@@ -132,6 +132,7 @@ fun MapScreen(
     val previewCollapsed = state.previewCollapsed
     var stopsCollapsed by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
+    var showVolume by remember { mutableStateOf(false) }
     var tollsCollapsed by remember { mutableStateOf(true) }
     var dangersCollapsed by remember { mutableStateOf(true) }
     var sheetPx by remember { mutableIntStateOf(900) }
@@ -304,6 +305,7 @@ fun MapScreen(
             AnimatedVisibility(state.screen == Screen.NAVIGATION, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.nav?.let { ManeuverBanner(it, state.rerouting) } ?: StartingBanner()
+                    if (state.gpsLost && !state.simulating) GpsLostBanner()
                     if (settings.cameraAlerts) {
                         if (settings.dangerZones) state.nav?.dangerZoneRemaining?.let { DangerZoneChip(it) }
                         else state.nav?.nextCameraMeters?.let { CameraChip(it) }
@@ -382,6 +384,8 @@ fun MapScreen(
                 onRegions = onOpenRegions,
                 traffic = settings.trafficOn && settings.tomtomKey.isNotBlank(),
                 onTraffic = { android.widget.Toast.makeText(context, vm.toggleTraffic(), android.widget.Toast.LENGTH_SHORT).show() },
+                muted = !settings.voiceEnabled,
+                onVolume = { showVolume = true },
                 extra = if (state.screen == Screen.NAVIGATION && state.simulating) {
                     { SimFab(state.sim.factor, simPanelOpen) { simPanelOpen = !simPanelOpen; simTouch++ } }
                 } else null,
@@ -481,6 +485,17 @@ fun MapScreen(
             destination = (state.finalDestination ?: state.selected)?.name ?: "la destination",
             options = state.parkingOptions, loading = state.parkingLoading,
             onChoose = vm::chooseParking, onKeep = vm::skipParking, onDismiss = vm::dismissParking,
+        )
+        if (showVolume) VolumeDialog(
+            enabled = settings.voiceEnabled, volume = settings.voiceVolume,
+            onEnabled = { on -> vm.setVoiceEnabled(on) },
+            onVolume = { v -> vm.setVoiceVolume(v) },
+            onTest = { vm.speakTest("Volume du guidage.") },
+            onPhoneVolume = {
+                val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME, android.media.AudioManager.FLAG_SHOW_UI)
+            },
+            onDismiss = { showVolume = false },
         )
         if (showExport) RoadbookExportDialog(state.exporting, state.exported, state.exportError,
             onExport = { vm.exportRoadbook() }, onDismiss = { showExport = false; vm.dismissExport() })

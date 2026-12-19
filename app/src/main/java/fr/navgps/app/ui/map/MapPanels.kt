@@ -34,6 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Traffic
+import androidx.compose.material.icons.filled.GpsOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.TheaterComedy
@@ -75,6 +78,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -360,6 +364,56 @@ private fun ResultRow(p: Place, onClick: () -> Unit) {
     }
 }
 
+/** Réglage rapide du son : couper / remettre la voix, volume de la voix, volume du téléphone. */
+@Composable
+fun VolumeDialog(enabled: Boolean, volume: Float, onEnabled: (Boolean) -> Unit, onVolume: (Float) -> Unit, onTest: () -> Unit,
+                 onPhoneVolume: () -> Unit, onDismiss: () -> Unit) {
+    var v by remember(volume) { mutableFloatStateOf(volume) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = NavColors.Night,
+        title = { Text("Volume du guidage", color = NavColors.Text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (enabled) NavColors.Surface else NavColors.Danger)
+                    .clickable { onEnabled(!enabled) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (enabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, null, tint = Color.White)
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (enabled) "Voix active · toucher pour couper" else "Voix coupée · toucher pour remettre", color = Color.White,
+                        style = MaterialTheme.typography.titleMedium)
+                }
+                Text("Volume de la voix : ${(v * 100).toInt()} %", color = NavColors.Text, style = MaterialTheme.typography.bodyLarge)
+                androidx.compose.material3.Slider(value = v, onValueChange = { v = it }, valueRange = 0.3f..2f,
+                    onValueChangeFinished = { onVolume(v); onTest() }, enabled = enabled)
+                Text("Au-delà de 100 %, la voix est renforcée.", color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.OutlinedButton(onClick = onPhoneVolume, modifier = Modifier.fillMaxWidth()) {
+                    Text("Volume du téléphone…")
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("OK") } },
+    )
+}
+
+/** Signal GPS perdu : bandeau rouge qui clignote tant que la position n'est pas revenue. */
+@Composable
+fun GpsLostBanner() {
+    val blink = androidx.compose.animation.core.rememberInfiniteTransition(label = "gps")
+    val alpha by blink.animateFloat(1f, 0.25f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(500),
+            androidx.compose.animation.core.RepeatMode.Reverse), label = "gpsAlpha")
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFD32F2F).copy(alpha = 0.35f + 0.6f * alpha))
+            .border(2.dp, Color.White.copy(alpha = alpha), RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Filled.GpsOff, null, tint = Color.White, modifier = Modifier.size(30.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("Signal GPS perdu", color = Color.White, style = MaterialTheme.typography.titleLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    }
+}
+
 // ---------------- Boutons flottants ----------------
 
 @Composable
@@ -367,10 +421,18 @@ fun MapFabs(
     modifier: Modifier, following: Boolean, map3d: Boolean, showRegions: Boolean, headingUp: Boolean = false,
     onRecenter: () -> Unit, onToggle3d: () -> Unit, onRegions: () -> Unit,
     traffic: Boolean = false, onTraffic: () -> Unit = {},
+    muted: Boolean = false, onVolume: (() -> Unit)? = null,
     extra: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         extra?.invoke()
+        // Volume de la voix : couper ou régler (rouge quand la voix est coupée)
+        if (onVolume != null) {
+            if (muted) Box(Modifier.size(54.dp).shadow(14.dp, CircleShape).clip(CircleShape).background(NavColors.Danger)
+                .border(1.dp, NavColors.GlassBorder, CircleShape).clickable(onClick = onVolume), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.VolumeOff, "Voix coupée", tint = Color.White)
+            } else RoundFab(Icons.AutoMirrored.Filled.VolumeUp, "Volume", onClick = onVolume)
+        }
         // Trafic en temps réel : un appui l'affiche, un autre le masque
         RoundFab(Icons.Filled.Traffic, if (traffic) "Masquer le trafic" else "Afficher le trafic", active = traffic, onClick = onTraffic)
         RoundFab(Icons.Filled.ViewInAr, if (map3d) "3D" else "2D", active = map3d, onClick = onToggle3d)

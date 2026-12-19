@@ -153,7 +153,9 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
                 weight = if (car) { e -> ValhallaJson.carTimeFactor(e.roadClass) } else { _ -> 1.0 })
             val regionId = regionsAlong(t.points, cumul, ds)
             val runs = ValhallaJson.laneRuns(cumul, edges)
-            val enriched = (junctionsFor(regionId)?.let { j -> runCatching { JunctionEnricher.enrich(t.points, cumul, t.maneuvers, j) }.getOrNull() } ?: t.maneuvers)
+            // Simples virages (pas de vraie route qui part ailleurs) : pas de consigne « tournez »
+            val maneuvers = if (car) t.maneuvers.filterNot { m -> runCatching { ValhallaJson.isBend(m, cumul, edges) }.getOrDefault(false) } else t.maneuvers
+            val enriched = (junctionsFor(regionId)?.let { j -> runCatching { JunctionEnricher.enrich(t.points, cumul, maneuvers, j) }.getOrNull() } ?: maneuvers)
                 .map { m -> if (m.lanes != null && !ValhallaJson.lanesPlausible(m.lanes.size, m.atMeters, runs)) m.copy(lanes = null) else m }
             // Voies de la route suivie (conseil de voie à l'avance), en tronçons de points comme les autres attributs
             val laneSpans = ValhallaJson.spans(t.points, cumul, edges.map { e -> ValhallaJson.Edge(e.id, e.lanes.toString(), 0, e.lengthM, e.speedKmh, false) }, 0L).first

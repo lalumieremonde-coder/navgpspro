@@ -60,6 +60,15 @@ data class AppSettings(
     val tomtomKey: String = "",
     /** Couleurs du trafic sur la carte (bouton rond « Trafic »). */
     val trafficOn: Boolean = false,
+    // --- Volume et sons (1.8) ---
+    /** Volume de la voix : 1 = normal (niveau normalisé), jusqu'à 2 = renforcé. Plus fort par défaut. */
+    val voiceVolume: Float = 1.4f,
+    /** Sons d'alerte : « tone:N » (sons intégrés), « uri:… » (son du téléphone ou fichier), « none ». */
+    val soundDanger: String = "tone:0",
+    val soundSpeed: String = "tone:5",
+    val soundGps: String = "tone:12",
+    /** Alerte quand le signal GPS est perdu pendant le guidage. */
+    val gpsLostAlert: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -93,6 +102,11 @@ class SettingsRepository(private val context: Context) {
         val autoRecord = booleanPreferencesKey("auto_record_bike")
         val tomtomKey = stringPreferencesKey("tomtom_key")
         val trafficOn = booleanPreferencesKey("traffic_on")
+        val voiceVolume = floatPreferencesKey("voice_volume")
+        val soundDanger = stringPreferencesKey("sound_danger")
+        val soundSpeed = stringPreferencesKey("sound_speed")
+        val soundGps = stringPreferencesKey("sound_gps")
+        val gpsLost = booleanPreferencesKey("gps_lost_alert")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -130,6 +144,11 @@ class SettingsRepository(private val context: Context) {
         autoRecordBike = this[K.autoRecord] ?: true,
         tomtomKey = fr.navgps.app.routing.TrafficCheck.cleanKey(this[K.tomtomKey] ?: ""),
         trafficOn = this[K.trafficOn] ?: false,
+        voiceVolume = this[K.voiceVolume] ?: 1.4f,
+        soundDanger = this[K.soundDanger] ?: "tone:0",
+        soundSpeed = this[K.soundSpeed] ?: "tone:5",
+        soundGps = this[K.soundGps] ?: "tone:12",
+        gpsLostAlert = this[K.gpsLost] ?: true,
     )
 
     suspend fun setCarIcon(v: CarIcon) = context.dataStore.edit { it[K.car] = v.name }
@@ -162,5 +181,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoRecordBike(v: Boolean) = context.dataStore.edit { it[K.autoRecord] = v }
     suspend fun setTomtomKey(v: String) = context.dataStore.edit { it[K.tomtomKey] = fr.navgps.app.routing.TrafficCheck.cleanKey(v) }
     suspend fun setTrafficOn(v: Boolean) = context.dataStore.edit { it[K.trafficOn] = v }
+    suspend fun setVoiceVolume(v: Float) = context.dataStore.edit { it[K.voiceVolume] = v }
+    suspend fun setSoundDanger(v: String) = context.dataStore.edit { it[K.soundDanger] = v }
+    suspend fun setSoundSpeed(v: String) = context.dataStore.edit { it[K.soundSpeed] = v }
+    suspend fun setSoundGps(v: String) = context.dataStore.edit { it[K.soundGps] = v }
+    suspend fun setGpsLostAlert(v: Boolean) = context.dataStore.edit { it[K.gpsLost] = v }
     suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
 }

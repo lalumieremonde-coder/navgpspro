@@ -101,6 +101,17 @@ class PlacesStore(context: Context) {
     fun removeHistory(s: SavedPlace) = edit { d -> d.copy(history = d.history.filterNot { it.samePlace(s) }) }
     fun clearHistory() = edit { it.copy(history = emptyList()) }
 
+    /** Lieux importés ajoutés à la fin de l'historique (sans doublons). Renvoie le nombre ajouté. */
+    fun importHistory(list: List<SavedPlace>): Int {
+        val before = _data.value.history.size
+        edit { d ->
+            val cur = d.history.toMutableList()
+            for (p in list) if (cur.none { it.samePlace(p) }) cur += p
+            d.copy(history = cur.take(MAX_HISTORY))
+        }
+        return (_data.value.history.size - before).coerceAtLeast(0)
+    }
+
     /** Historique filtré par la saisie (tous les mots doivent apparaître, sans accents). */
     fun matchHistory(query: String, limit: Int = 4): List<SavedPlace> {
         val words = norm(query).split(' ').filter { it.isNotBlank() }

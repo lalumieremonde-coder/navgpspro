@@ -77,6 +77,8 @@ data class MapUiState(
     val routeError: String? = null,
     val nav: NavProgress? = null,
     val rerouting: Boolean = false,
+    /** Guidage réel sans position GPS récente (tunnel, signal perdu) : alerte rouge clignotante. */
+    val gpsLost: Boolean = false,
     val simulating: Boolean = false,
     val following: Boolean = true,
     val arrived: Boolean = false,
@@ -261,8 +263,48 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private var snapJob: Job? = null
 
+    /** Heure de réception (horloge du téléphone) de la dernière vraie position. */
+    @Volatile private var lastFixReceivedAt = 0L
+    private var gpsWatch: Job? = null
+
+    /**
+     * Surveillance du signal pendant le guidage réel : plus de position depuis 6 s → alerte rouge clignotante,
+     * son (réglable) et « Signal GPS perdu », puis le son toutes les 30 s ; « Signal GPS retrouvé » au retour.
+     */
+    private fun startGpsWatch() {
+        gpsWatch?.cancel()
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        gpsWatch = viewModelScope.launch {
+            var lastSoundAt = 0L
+            while (true) {
+                delay(1000)
+                if (_state.value.screen != Screen.NAVIGATION || _state.value.simulating) break
+                val now = android.os.SystemClock.elapsedRealtime()
+                val since = if (lastFixReceivedAt > startedAt) now - lastFixReceivedAt else now - startedAt
+                // Au démarrage, le GPS peut mettre un peu de temps à répondre
+                val limit = if (lastFixReceivedAt > startedAt) 6_000 else 12_000
+                val lost = since > limit
+                val was = _state.value.gpsLost
+                if (lost != was) _state.update { it.copy(gpsLost = lost) }
+                val s = settings.value
+                if (lost && s.gpsLostAlert) {
+                    if (!was) {
+                        g.voice.playSound(s.soundGps)
+                        g.voice.speak("Signal GPS perdu.", urgent = false, maxAgeMs = 10_000)
+                        lastSoundAt = now
+                    } else if (now - lastSoundAt >= 30_000) {
+                        g.voice.playSound(s.soundGps)
+                        lastSoundAt = now
+                    }
+                } else if (!lost && was && s.gpsLostAlert) {
+                    g.voice.speak("Signal GPS retrouvé.", urgent = false, maxAgeMs = 10_000)
+                }
+            }
+        }
+    }
+
     private fun onFix(fix: Fix, fromSimulation: Boolean) {
-        if (!fromSimulation) lastRealFix = fix
+        if (!fromSimulation) { lastRealFix = fix; lastFixReceivedAt = android.os.SystemClock.elapsedRealtime() }
         if (_state.value.simulating && !fromSimulation) return
         val eng = engine
         eng?.let { applyEngineSettings(it) }
@@ -307,10 +349,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleEvent(ev: NavEvent) {
         if (ev is NavEvent.RerouteNeeded && (_state.value.simulating || _state.value.offRoute != null)) return
         when (ev) {
-            is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent)
+            is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent, ev.maxAgeMs)
             is NavEvent.Beep -> beep()
+            is NavEvent.Sound -> g.voice.playSound(if (ev.kind == "speed") settings.value.soundSpeed else settings.value.soundDanger)
             is NavEvent.Arrived -> {
                 val sumA = summary(arrived = true)
+                sumA?.let { logTrip(it) }
                 _state.update { it.copy(arrived = true, tripSummary = sumA) }
                 sumA?.let { g.voice.speak(travelledPhrase(it), urgent = false) }
                 // Arrivé au parking : rappel de la marche jusqu'à la vraie destination
@@ -352,14 +396,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 back == null && fresh == null -> _state.update { it.copy(rerouting = false) }
                 back == null || fresh == null || (similar && !test) -> {
                     // Une seule solution raisonnable : on l'applique, comme avant
-                    g.voice.speak(phrases.rerouting(mode), urgent = true)
+                    // Toujours dit à voix haute : le conducteur ne regarde pas l'écran
+                    g.voice.speak(if (mode == TravelMode.CAR) "Vous avez quitté l'itinéraire. Nouvel itinéraire calculé." else phrases.rerouting(mode),
+                        urgent = true, maxAgeMs = 20_000)
                     applyRoute(eng, (fresh ?: back)!!)
                 }
                 else -> {
                     val choice = OffRouteChoice(back, fresh, System.currentTimeMillis(), test)
                     backOnRouteFixes = 0
                     _state.update { it.copy(rerouting = false, offRoute = choice) }
-                    g.voice.speak(offRoutePhrase(back, fresh), urgent = true)
+                    g.voice.speak(offRoutePhrase(back, fresh), urgent = true, maxAgeMs = 20_000)
                     offRouteJob?.cancel()
                     offRouteJob = viewModelScope.launch {
                         while (true) {
@@ -395,9 +441,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun offRoutePhrase(back: Route, fresh: Route): String =
-        "Vous avez quitté l'itinéraire. " +
-            "Option 1, revenir à l'itinéraire : ${Format.durationSpoken(back.durationMillis)}, ${Format.distanceSpoken(back.distanceMeters)}. " +
-            "Option 2, nouvel itinéraire : ${Format.durationSpoken(fresh.durationMillis)}, ${Format.distanceSpoken(fresh.distanceMeters)}."
+        "Vous avez quitté l'itinéraire. Nouvel itinéraire calculé. " +
+            "Option 1, revenir à l'itinéraire : ${Format.durationSpoken(back.durationMillis)}. " +
+            "Option 2, nouvel itinéraire : ${Format.durationSpoken(fresh.durationMillis)}. " +
+            "Sans réponse, je prendrai le plus rapide."
 
     /** Choix de l'utilisateur (0 = revenir à l'itinéraire, 1 = nouvel itinéraire). */
     fun chooseOffRoute(i: Int, auto: Boolean = false) {
@@ -1178,6 +1225,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(screen = Screen.NAVIGATION, simulating = simulate, arrived = false, nav = null, following = true, speedKmh = 0,
             tripSummary = null, offRoute = null, rerouting = false,
             sim = it.sim.copy(paused = false, along = 0.0, avgSpeedMps = avg, factor = settings.value.simFactor.coerceIn(1f, 20f)), navStartMs = System.currentTimeMillis()) }
+        if (!simulate) startGpsWatch()
         if (simulate) startSimulation()
         else if (route.mode == TravelMode.CAR && settings.value.tomtomKey.isNotBlank()) {
             // État de la circulation au départ, puis toutes les 5 minutes tant que le trafic est affiché
@@ -1261,15 +1309,33 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun travelledPhrase(t: TripSummary) =
         "Vous avez parcouru ${Format.distanceSpoken(t.distanceMeters)} en ${Format.durationSpoken(t.durationMs.coerceAtLeast(60_000))}."
 
+    /** Journal des trajets : chaque trajet réel guidé (pas les simulations), une seule fois. */
+    private var loggedStart = 0L
+    private fun logTrip(t: TripSummary) {
+        val st = _state.value
+        if (t.simulated || st.simulating || t.distanceMeters < 100 || loggedStart == st.navStartMs) return
+        loggedStart = st.navStartMs
+        val dest = st.finalDestination ?: st.selected
+        val rec = fr.navgps.app.data.TripRecord(
+            startedAt = st.navStartMs, endedAt = System.currentTimeMillis(),
+            from = st.origin?.name ?: "Ma position", to = dest?.name ?: t.destination,
+            distanceMeters = t.distanceMeters, durationMs = t.durationMs, movingMs = t.movingMs, maxKmh = t.maxKmh,
+            mode = st.mode.name, arrived = t.arrived, toLat = dest?.location?.lat, toLon = dest?.location?.lon)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { g.tripLog.add(rec) } }
+    }
+
     fun stopNavigation() {
         if (autoRide) { autoRide = false; fr.navgps.app.ride.RideRecorderService.stop(getApplication()) }
         // Résumé du trajet (sauf trajet à peine commencé) ; à l'arrivée, il est déjà prêt
         // (à l'arrivée, le résumé a déjà été montré sur l'écran d'arrivée)
         val sum = if (_state.value.arrived) null else summary(arrived = false)?.takeIf { it.distanceMeters > 20 }
+        sum?.let { logTrip(it) }
         val wasSim = _state.value.simulating
         simJob?.cancel(); simJob = null
         offRouteJob?.cancel(); offRouteJob = null
         trafficLoop?.cancel(); trafficLoop = null
+        gpsWatch?.cancel(); gpsWatch = null
+        if (_state.value.gpsLost) _state.update { it.copy(gpsLost = false) }
         trip = null
         engine = null
         g.voice.stop()
@@ -1379,6 +1445,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 delay(SIM_TICK_MS)
             }
         }
+    }
+
+    fun setVoiceEnabled(on: Boolean) {
+        g.voice.enabled = on
+        if (!on) g.voice.stop()
+        viewModelScope.launch { g.settings.setVoiceEnabled(on) }
+    }
+
+    fun setVoiceVolume(v: Float) {
+        g.voice.volume = v
+        viewModelScope.launch { g.settings.setVoiceVolume(v) }
     }
 
     fun speakTest(text: String = "Dans 300 mètres, tournez à droite sur l'avenue des Champs-Élysées.") =

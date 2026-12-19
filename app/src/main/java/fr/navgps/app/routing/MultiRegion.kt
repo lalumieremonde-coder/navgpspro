@@ -36,7 +36,7 @@ class MultiRegionPlanner private constructor() {
                         if (announceVia) man += m.copy(type = ManeuverType.VIA, atMeters = m.atMeters + dist)
                         continue
                     }
-                    man += m.copy(atMeters = m.atMeters + dist)
+                    man += m.copy(atMeters = m.atMeters + dist, endMeters = m.endMeters?.plus(dist))
                 }
                 dist += r.distanceMeters; time += r.durationMillis
             }

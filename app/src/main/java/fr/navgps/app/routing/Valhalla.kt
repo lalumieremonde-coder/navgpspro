@@ -108,7 +108,10 @@ object ValhallaJson {
         return r.toString()
     }
 
-    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll", "edge.traffic_signal", "edge.lane_count")
+    val EDGE_ATTRS = listOf("edge.road_class", "edge.use", "edge.speed_limit", "edge.speed", "edge.length", "edge.id", "edge.toll", "edge.traffic_signal", "edge.lane_count",
+        // Carrefours (distinguer un simple virage d'un vrai changement de direction)
+        "edge.begin_shape_index", "edge.end_shape_index", "edge.names", "edge.begin_heading", "edge.end_heading",
+        "node.intersecting_edge.driveability", "node.intersecting_edge.road_class", "node.intersecting_edge.use", "node.intersecting_edge.begin_heading")
 
     fun traceRequest(shape: List<LatLon>, mode: TravelMode, mainRoads: Boolean): String {
         val r = JSONObject()
@@ -222,12 +225,14 @@ object ValhallaJson {
             var text = m.optString("instruction")
             var exit = 0
             var angle: Int? = null
+            var end: Double? = null
             if (t == 26) {
                 exit = m.optInt("roundabout_exit_count", 0)
                 // La sortie du rond-point (type 27) suit : on n'annonce qu'une manœuvre, avec le nom de la route de sortie
                 val next = raw.getOrNull(i + 1)?.second
                 if (next != null && next.optInt("type") == 27) {
                     names(next).takeIf { it.isNotEmpty() }?.let { street = it }
+                    end = cumul[raw[i + 1].first.coerceIn(0, cumul.size - 1)]
                     // Sens de la sortie (pictogramme fidèle : en face, à droite, à gauche…)
                     if (m.has("bearing_before") && next.has("bearing_after")) {
                         angle = (((next.optInt("bearing_after") - m.optInt("bearing_before")) % 360 + 540) % 360) - 180
@@ -252,7 +257,7 @@ object ValhallaJson {
                     if (extra != null) dest = ((dest?.split(" · ") ?: emptyList()) + extra.split(" · ")).distinct().take(5).joinToString(" · ")
                 }
             }
-            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = dest, exitRef = exitNumber(sign), turnAngle = angle)
+            maneuvers += Maneuver(type, street, text, at, loc, exitNumber = exit, destination = dest, exitRef = exitNumber(sign), turnAngle = angle, endMeters = end)
             i++
         }
         if (maneuvers.isEmpty() || maneuvers.last().type != ManeuverType.ARRIVE) {
@@ -316,7 +321,17 @@ object ValhallaJson {
                /** Feu tricolore au bout de l'arête (dans le sens du trajet). */
                val signal: Boolean = false,
                /** Nombre de voies dans le sens du trajet (OSM « lanes », 1 par défaut). */
-               val lanes: Int = 0)
+               val lanes: Int = 0,
+               val beginShape: Int = -1, val endShape: Int = -1,
+               val names: List<String> = emptyList(),
+               val beginHeading: Int = -1, val endHeading: Int = -1,
+               /** Autres routes au nœud de fin de l'arête. */
+               val crossings: List<Crossing> = emptyList(),
+               /** Classe de route telle que Valhalla la donne (« primary », « service_other »…). */
+               val rawClass: String = "")
+
+    /** Route qui part d'un carrefour : classe, usage, sens autorisé (« forward », « both »…), cap au départ. */
+    class Crossing(val roadClass: String, val use: String, val drive: String, val heading: Int)
 
     fun parseEdges(json: String): List<Edge> {
         val a = JSONObject(json).optJSONArray("edges") ?: return emptyList()
@@ -331,8 +346,47 @@ object ValhallaJson {
                 toll = e.optBoolean("toll", false),
                 signal = e.optBoolean("traffic_signal", false),
                 lanes = e.optInt("lane_count", 0),
+                rawClass = e.optString("road_class"),
+                beginShape = e.optInt("begin_shape_index", -1), endShape = e.optInt("end_shape_index", -1),
+                names = e.optJSONArray("names")?.let { n -> (0 until n.length()).map { n.optString(it) }.filter { it.isNotBlank() } } ?: emptyList(),
+                beginHeading = e.optInt("begin_heading", -1), endHeading = e.optInt("end_heading", -1),
+                crossings = e.optJSONObject("end_node")?.optJSONArray("intersecting_edges")?.let { a2 ->
+                    (0 until a2.length()).mapNotNull { a2.optJSONObject(it) }.map { x ->
+                        Crossing(x.optString("road_class"), x.optString("use"), x.optString("driveability"), x.optInt("begin_heading", -1))
+                    }
+                } ?: emptyList(),
             )
         }
+    }
+
+    private val TURNS = setOf(ManeuverType.SLIGHT_LEFT, ManeuverType.LEFT, ManeuverType.SHARP_LEFT,
+        ManeuverType.SLIGHT_RIGHT, ManeuverType.RIGHT, ManeuverType.SHARP_RIGHT)
+    private val CLASS_RANK = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "service_other")
+    private val MINOR_USES = setOf("driveway", "parking_aisle", "alley", "track", "cycleway", "footway", "path", "sidewalk", "steps",
+        "pedestrian", "bridleway", "mountain_bike", "living_street", "service_road", "emergency_access", "drive_through", "construction")
+
+    /**
+     * Virage et non changement de direction : Valhalla dit parfois « tournez à gauche » là où la route tourne
+     * simplement. On retire ces consignes (voiture) quand, au carrefour :
+     * - aucune autre route carrossable n'en part (seulement des chemins, des entrées de parking, des sens interdits) ;
+     * - ou on reste sur la même route, les autres sont plus petites et aucune ne continue tout droit.
+     */
+    fun isBend(m: Maneuver, cumul: DoubleArray, edges: List<Edge>): Boolean {
+        if (m.type !in TURNS || edges.isEmpty()) return false
+        val k = edges.indexOfFirst { it.endShape >= 0 && it.endShape < cumul.size && kotlin.math.abs(cumul[it.endShape] - m.atMeters) < 1.0 }
+        if (k < 0 || k + 1 >= edges.size) return false
+        val inE = edges[k]; val outE = edges[k + 1]
+        if (inE.endHeading < 0) return false
+        val significant = inE.crossings.filter { c ->
+            (c.drive == "forward" || c.drive == "both") && c.roadClass != "service_other" && c.use !in MINOR_USES
+        }
+        if (significant.isEmpty()) return true
+        val sameRoad = inE.names.isNotEmpty() && inE.names.any { it in outE.names }
+        if (!sameRoad) return false
+        val rankOf = { rc: String -> CLASS_RANK.indexOf(rc).let { if (it < 0) CLASS_RANK.size else it } }
+        val outRank = rankOf(outE.rawClass)
+        val straight = { h: Int -> h >= 0 && kotlin.math.abs(Geo.angleDiff(h.toDouble(), inE.endHeading.toDouble())) < 35 }
+        return significant.all { rankOf(it.roadClass) > outRank && !straight(it.heading) }
     }
 
     /** Classe de route au format de l'application (motorway, primary, residential, service, footway…). */

@@ -40,6 +40,8 @@ data class Maneuver(
     val exitRef: String? = null,
     /** Rond-point : angle de la sortie par rapport à l'entrée (degrés, 0 = en face, + = à droite, - = à gauche). */
     val turnAngle: Int? = null,
+    /** Fin de la manœuvre (m depuis le départ) : sortie du rond-point ; null = au point de manœuvre. */
+    val endMeters: Double? = null,
 )
 
 @kotlinx.serialization.Serializable
