@@ -123,19 +123,21 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
      * Une annonce urgente (consigne immédiate) passe avant les annonces ordinaires encore en attente, qui sont
      * abandonnées ; une annonce qui attend depuis plus de [maxAgeMs] n'est plus d'actualité et n'est pas dite.
      */
-    fun speak(text0: String, urgent: Boolean = false, maxAgeMs: Long = 15_000) {
-        if (!enabled || text0.isBlank()) return
+    fun speak(text0: String, urgent: Boolean = false, maxAgeMs: Long = 15_000, onDone: (() -> Unit)? = null) {
+        if (!enabled || text0.isBlank()) { onDone?.invoke(); return }
         val text = fr.navgps.app.navigation.SpeechText.forSpeech(text0)
         val myGen = generation.get()
         val seq = seqCounter.incrementAndGet()
         if (urgent) lastUrgentSeq.set(seq)
         val queuedAt = System.currentTimeMillis()
         executor.execute {
-            if (generation.get() != myGen) return@execute // tout a été arrêté (fin du guidage…)
-            if (!urgent && lastUrgentSeq.get() > seq) return@execute // dépassée par une consigne immédiate
-            if (System.currentTimeMillis() - queuedAt > maxAgeMs) return@execute // plus d'actualité
-            val engine = piper
-            if (engine != null) speakPiper(engine, text, myGen) else speakAndroid(text, myGen)
+            try {
+                if (generation.get() != myGen) return@execute // tout a été arrêté (fin du guidage…)
+                if (!urgent && lastUrgentSeq.get() > seq) return@execute // dépassée par une consigne immédiate
+                if (System.currentTimeMillis() - queuedAt > maxAgeMs) return@execute // plus d'actualité
+                val engine = piper
+                if (engine != null) speakPiper(engine, text, myGen) else speakAndroid(text, myGen)
+            } finally { onDone?.let { runCatching { it() } } }
         }
     }
 

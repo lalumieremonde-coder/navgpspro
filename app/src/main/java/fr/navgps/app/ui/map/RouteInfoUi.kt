@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +66,13 @@ fun RouteInfoDialog(
     parkingOptions: List<fr.navgps.app.routing.ParkingSpot> = emptyList(),
     parking: fr.navgps.app.routing.ParkingSpot? = null,
     finalDestination: String? = null,
+    /** Météo sur le trajet (null si l'option est coupée : [weatherOn] = false). */
+    weatherOn: Boolean = false,
+    weather: fr.navgps.app.routing.RouteWeather? = null,
+    weatherLoading: Boolean = false,
+    weatherError: String? = null,
+    /** Travaux (TomTom), null si le trafic ou l'option travaux sont coupés. */
+    roadworks: List<fr.navgps.app.routing.Roadwork>? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -85,6 +93,16 @@ fun RouteInfoDialog(
                     if (info.pauseMillis > 0) Text("Dont ${Format.durationShort(info.pauseMillis)} d'arrêts prévus · conduite ${Format.durationShort(info.driveMillis)}",
                         color = NavColors.Amber, style = MaterialTheme.typography.labelMedium)
                     if (mainRoads) Text("Calculé par les grands axes (réglage)", color = NavColors.Cyan, style = MaterialTheme.typography.labelMedium)
+                }
+                if (weatherOn) {
+                    item { Head("Météo sur le trajet") }
+                    item { WeatherSection(weather, weatherLoading, weatherError) }
+                }
+                if (roadworks != null) {
+                    val on = roadworks.filter { it.alongMeters != null }
+                    item { Head(if (on.isEmpty()) "Travaux" else "Travaux sur le trajet (${on.size})") }
+                    if (on.isEmpty()) item { None("Aucun chantier signalé par TomTom sur le trajet.") }
+                    on.forEach { w -> item { RoadworkRow(w) } }
                 }
                 if (parking != null || parkingOptions.isNotEmpty()) {
                     item { Head(if (parking != null) "Stationnement" else "Parkings près de la destination") }
@@ -647,4 +665,65 @@ fun RoadbookExportDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fermer", color = NavColors.Cyan) } },
     )
+}
+
+/** Heure « 14 h 20 » (heure du téléphone). */
+fun clockShort(ms: Long): String = java.text.SimpleDateFormat("H 'h' mm", java.util.Locale.FRANCE).format(java.util.Date(ms))
+
+/** Couleur d'une météo défavorable : rouge pour la plus dangereuse, ambre sinon. */
+fun weatherColor(k: fr.navgps.app.routing.WeatherKind): Color = when (k) {
+    fr.navgps.app.routing.WeatherKind.STORM, fr.navgps.app.routing.WeatherKind.SNOW, fr.navgps.app.routing.WeatherKind.ICE,
+    fr.navgps.app.routing.WeatherKind.FOG -> NavColors.Danger
+    else -> NavColors.Amber
+}
+
+@Composable
+private fun WeatherSection(w: fr.navgps.app.routing.RouteWeather?, loading: Boolean, error: String?) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when {
+            w == null && loading -> None("Prévisions en cours…")
+            w == null -> None(error ?: "Prévisions indisponibles (Internet nécessaire).")
+            else -> {
+                Text(w.summary, color = if (w.zones.isEmpty()) NavColors.Success else NavColors.Amber,
+                    style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                val lo = w.minTemp; val hi = w.maxTemp
+                if (lo != null && hi != null) Text("Températures prévues sur le trajet : %.0f à %.0f °C".format(java.util.Locale.FRANCE, lo, hi),
+                    color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                w.zones.forEach { z ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(weatherColor(z.kind)))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(z.kind.label, color = weatherColor(z.kind), style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                            Text("km %.0f à %.0f · vers %s".format(java.util.Locale.FRANCE, z.startMeters / 1000, z.endMeters / 1000, clockShort(z.passAt)) +
+                                (if (z.detail.isNotBlank()) " · ${z.detail}" else ""),
+                                color = NavColors.Text, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                Text("Prévisions Open-Meteo à l'heure de passage prévue, mises à jour à ${clockShort(w.fetchedAt)}.",
+                    color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoadworkRow(w: fr.navgps.app.routing.Roadwork) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        RoadworksSign(Modifier.size(26.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(w.description, color = NavColors.Text, style = MaterialTheme.typography.bodyMedium)
+            if (w.road.isNotBlank()) Text(w.road, color = NavColors.TextDim, style = MaterialTheme.typography.labelMedium)
+        }
+        w.alongMeters?.let { Text("%.0f km".format(it / 1000), color = NavColors.Amber, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+/** Panneau travaux jaune et noir (le même que sur la carte). */
+@Composable
+fun RoadworksSign(modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) { fr.navgps.app.map.RoadworksIcon.draw(drawContext.canvas.nativeCanvas, size.width, size.height) }
 }

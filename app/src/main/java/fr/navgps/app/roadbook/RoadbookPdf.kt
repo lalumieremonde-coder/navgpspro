@@ -50,6 +50,16 @@ object RoadbookPdf {
         header(c)
         facts(c)
         legend(c)
+        rb.weatherSummary?.let { sum ->
+            section(c, "Météo sur le trajet", if (rb.weatherZones.isEmpty()) "" else "${rb.weatherZones.size} zone${if (rb.weatherZones.size > 1) "s" else ""}")
+            sum.forEachIndexed { i, t -> paragraph(c, t, 10.0, if (i == 0) INK else GREY) }
+            for (z in rb.weatherZones) paragraph(c, "• $z", 10.0, RED)
+        }
+        rb.roadworks?.let { works ->
+            section(c, "Travaux sur le trajet", "${works.size}")
+            if (works.isEmpty()) paragraph(c, "Aucun chantier signalé par TomTom sur le trajet au moment de l'export.", 10.0, GREY)
+            for (w in works) paragraph(c, "• $w", 10.0, INK)
+        }
         section(c, "Feuille de route", "${rb.entries.count { it.kind == EntryKind.MANEUVER || it.kind == EntryKind.DEPART }} consignes")
         for (e in rb.entries) row(c, e, full = true)
         if (rb.parkings.isNotEmpty()) {

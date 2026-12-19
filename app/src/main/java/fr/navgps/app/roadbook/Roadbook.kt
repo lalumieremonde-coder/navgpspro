@@ -96,6 +96,11 @@ data class Roadbook(
     /** Stationnement près de la destination : phrase d'en-tête puis un parking par ligne (nom, adresse, marche). */
     val parkingIntro: String = "",
     val parkings: List<Entry> = emptyList(),
+    /** Météo sur le trajet : résumé puis une ligne par zone défavorable (null = option coupée). */
+    val weatherSummary: List<String>? = null,
+    val weatherZones: List<String> = emptyList(),
+    /** Travaux sur le trajet (TomTom, null = trafic coupé). */
+    val roadworks: List<String>? = null,
 )
 
 object RoadbookBuilder {

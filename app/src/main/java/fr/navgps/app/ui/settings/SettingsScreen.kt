@@ -315,6 +315,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenTrips: () -> Unit = {}) {
                     SoundRow("Zones de danger et radars", s.soundDanger) { v -> scope.launch { app.settings.setSoundDanger(v) } }
                     SoundRow("Excès de vitesse", s.soundSpeed) { v -> scope.launch { app.settings.setSoundSpeed(v) } }
                     SoundRow("Perte du signal GPS", s.soundGps) { v -> scope.launch { app.settings.setSoundGps(v) } }
+                    SoundRow("Météo défavorable et travaux", s.soundWeather) { v -> scope.launch { app.settings.setSoundWeather(v) } }
                     ToggleRow("Alerte quand le signal GPS est perdu", s.gpsLostAlert, "Bandeau rouge clignotant, son toutes les 30 s pendant le guidage.") { v -> scope.launch { app.settings.setGpsLostAlert(v) } }
                 }
             }
@@ -366,6 +367,23 @@ fun SettingsScreen(onBack: () -> Unit, onOpenTrips: () -> Unit = {}) {
                         })
                     testResult?.let { Text(it, color = NavColors.Text, style = MaterialTheme.typography.bodySmall) }
                     ToggleRow("Afficher le trafic sur la carte", s.trafficOn && s.tomtomKey.isNotBlank()) { v -> scope.launch { app.settings.setTrafficOn(v) } }
+                    ToggleRow("Travaux sur la carte et annonce vocale", s.roadworksOn,
+                        "Panneau jaune et noir sur la carte et « Attention, travaux dans 1 kilomètre ». Seulement quand le trafic est activé.") { v -> scope.launch { app.settings.setRoadworksOn(v) } }
+                }
+            }
+            // --- Météo sur le trajet ---
+            item {
+                Section("Météo sur le trajet") {
+                    Text(
+                        "Prévisions à l'heure de passage le long du trajet (Open-Meteo, gratuit, sans compte) dans « Infos du trajet » et le carnet de route : " +
+                            "pluie, fortes pluies, brouillard, verglas, orage, neige, vent fort. Seules les positions du trajet sont envoyées, et seulement si cette option est activée.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium,
+                    )
+                    ToggleRow("Prévisions météo sur le trajet", s.weatherOn) { v -> scope.launch { app.settings.setWeatherOn(v) } }
+                    ToggleRow("Annoncer les zones de météo défavorable", s.weatherAlerts && s.weatherOn,
+                        "Pendant le guidage, environ 5 minutes avant d'y entrer, avec un signal rouge clignotant.") { v ->
+                        scope.launch { app.settings.setWeatherAlerts(v); if (v) app.settings.setWeatherOn(true) }
+                    }
                 }
             }
             // --- Simulation ---

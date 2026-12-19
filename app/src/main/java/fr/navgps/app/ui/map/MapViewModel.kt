@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -151,7 +152,19 @@ data class MapUiState(
     val headingUp: Boolean = false,
     /** Panneau « Démarrer » replié : la carte reste libre pour regarder le trajet. */
     val previewCollapsed: Boolean = false,
+    /** Météo prévue sur l'itinéraire [weatherRoute] (option « Prévisions météo sur le trajet »). */
+    val routeWeather: fr.navgps.app.routing.RouteWeather? = null,
+    val weatherRoute: Route? = null,
+    val weatherLoading: Boolean = false,
+    val weatherError: String? = null,
+    /** Alerte météo en navigation : signal rouge clignotant pendant l'annonce et 10 s après. */
+    val weatherAlert: String? = null,
+    /** Travaux (TomTom, trafic activé) autour de l'itinéraire [roadworksRoute]. */
+    val roadworks: List<fr.navgps.app.routing.Roadwork> = emptyList(),
+    val roadworksRoute: Route? = null,
 ) {
+    /** Météo de l'itinéraire affiché (null si elle concerne un autre itinéraire). */
+    val weather: fr.navgps.app.routing.RouteWeather? get() = routeWeather?.takeIf { weatherRoute === route }
     val route: Route? get() = routes[mode]
     /** Un trajet calculé est gardé en mémoire (même en parcourant la carte) jusqu'à la prochaine destination. */
     val hasTrip: Boolean get() = selected != null && routes.isNotEmpty()
@@ -233,6 +246,27 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         // l'origine (calcul, trajet favori mémorisé, choix d'une autre option, recalcul en route)
         viewModelScope.launch {
             _state.map { it.routeInfos[TravelMode.CAR] }.distinctUntilChanged().collect { info -> if (info != null) loadPoiPrices(info) }
+        }
+        // Météo sur le trajet : seulement si l'option est activée (sinon aucune connexion), pour l'itinéraire affiché
+        viewModelScope.launch {
+            combine(
+                // Au démarrage du guidage, nouvelles prévisions (heures de passage depuis maintenant) si les précédentes ont plus de 10 min
+                _state.map { st -> st.route.takeIf { st.screen == Screen.ROUTE_PREVIEW || st.screen == Screen.NAVIGATION } to (st.screen == Screen.NAVIGATION) }
+                    .distinctUntilChanged { a, b -> a.first === b.first && a.second == b.second },
+                settings.map { it.weatherOn }.distinctUntilChanged(),
+            ) { r, on -> if (on && r.first != null) r else null }
+                .distinctUntilChanged { a, b -> a?.first === b?.first && a?.second == b?.second }
+                .collectLatest { r -> weatherLoop(r?.first, r?.second == true) }
+        }
+        // Travaux (TomTom) : seulement si le trafic est activé (sinon aucune connexion), itinéraire voiture affiché
+        viewModelScope.launch {
+            combine(
+                _state.map { st -> st.route.takeIf { (st.screen == Screen.ROUTE_PREVIEW || st.screen == Screen.NAVIGATION) && it?.mode == TravelMode.CAR } }
+                    .distinctUntilChanged { a, b -> a === b },
+                settings.map { Triple(it.trafficOn, it.roadworksOn, it.tomtomKey) }.distinctUntilChanged(),
+            ) { r, (on, rw, key) -> if (on && rw && key.isNotBlank() && r != null) r to key else null }
+                .distinctUntilChanged { a, b -> a?.first === b?.first && a?.second == b?.second }
+                .collectLatest { p -> roadworksLoop(p?.first, p?.second.orEmpty()) }
         }
     }
 
@@ -327,6 +361,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         } else null
         if (progress != null) {
             trip?.add(progress, fix.position, fix.timeMillis, if (fromSimulation) _state.value.sim.factor else 1f)
+            runCatching { checkWeatherAhead(progress); checkRoadworksAhead(progress) }
+                .onFailure { fr.navgps.app.CrashReporter.recordNonFatal(getApplication(), it) }
             _state.update {
                 it.copy(location = progress.displayPosition, bearing = progress.displayBearing,
                     speedKmh = progress.speedKmh, gpsAccuracy = fix.accuracyM, nav = progress,
@@ -729,7 +765,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                         fuel = fuelSummary(route, set.vehicle, s.fuelQuote),
                         fromAddress = fromAddress, toAddress = toAddress,
                         parking = s.parking, parkingOptions = s.parkingOptions,
-                    )
+                    ).let { rb0 ->
+                        val w = s.weather
+                        val withWeather = if (!set.weatherOn) rb0 else rb0.copy(
+                            weatherSummary = if (w == null) listOf(s.weatherError ?: "Prévisions météo indisponibles (Internet nécessaire).")
+                                else listOfNotNull(w.summary + ".",
+                                    if (w.minTemp != null && w.maxTemp != null) "Températures prévues : %.0f à %.0f °C. Prévisions Open-Meteo à l'heure de passage, établies à %s."
+                                        .format(java.util.Locale.FRANCE, w.minTemp, w.maxTemp, clockShort(w.fetchedAt)) else null),
+                            weatherZones = w?.zones.orEmpty().map { z ->
+                                "${z.kind.label} — km %.0f à %.0f, vers %s".format(java.util.Locale.FRANCE, z.startMeters / 1000, z.endMeters / 1000, clockShort(z.passAt)) +
+                                    (if (z.detail.isNotBlank()) " · ${z.detail}" else "")
+                            })
+                        if (set.trafficOn && set.roadworksOn && set.tomtomKey.isNotBlank() && route.mode == TravelMode.CAR && s.roadworksRoute === route)
+                            withWeather.copy(roadworks = s.roadworks.filter { it.alongMeters != null }.map { rw ->
+                                "km %.0f : %s".format(java.util.Locale.FRANCE, rw.alongMeters!! / 1000, rw.description) + (if (rw.road.isNotBlank()) " (${rw.road})" else "")
+                            })
+                        else withWeather
+                    }
                     val bytes = fr.navgps.app.roadbook.RoadbookPdf.render(rb)
                     val name = fr.navgps.app.roadbook.RoadbookExport.fileName(here, to, "pdf")
                     fr.navgps.app.roadbook.RoadbookExport.save(getApplication(), bytes, name, fr.navgps.app.roadbook.RoadbookExport.PDF)
@@ -1221,6 +1273,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             it.cameras = _state.value.routeInfos[route.mode]?.cameras.orEmpty()
         }
         trip = TripTracker(simulate)
+        weatherAnnounced.clear(); weatherKindAt.clear(); roadworksAnnounced.clear(); weatherChecked = false
         // Trajet guidé à vélo : enregistré pour l'analyse de performance (Mes sorties à vélo)
         if (!simulate && route.mode == TravelMode.BIKE && settings.value.autoRecordBike && fr.navgps.app.ride.RideRecorderService.live.value == null) {
             runCatching { fr.navgps.app.ride.RideRecorderService.start(getApplication(), settings.value.bikeSetup, "Vers ${_state.value.selected?.name.orEmpty()}") }
@@ -1310,6 +1363,142 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         return if (on) "Trafic affiché" else "Trafic masqué"
     }
 
+    // ---------------- Météo sur le trajet (Open-Meteo) ----------------
+    private var weatherCache: Pair<Route, fr.navgps.app.routing.RouteWeather>? = null
+
+    /** Prévisions pour [r] (null = option coupée ou pas d'itinéraire), puis mises à jour toutes les 30 minutes. */
+    private suspend fun weatherLoop(r: Route?, navigating: Boolean = false) {
+        if (r == null) {
+            if (_state.value.routeWeather != null || _state.value.weatherLoading || _state.value.weatherError != null)
+                _state.update { it.copy(routeWeather = null, weatherRoute = null, weatherLoading = false, weatherError = null) }
+            return
+        }
+        val c = weatherCache
+        if (c != null && c.first === r && System.currentTimeMillis() - c.second.fetchedAt < (if (navigating) 10 else 20) * 60_000L) {
+            _state.update { it.copy(routeWeather = c.second, weatherRoute = r, weatherLoading = false, weatherError = null) }
+            delay(30 * 60_000L - (System.currentTimeMillis() - c.second.fetchedAt))
+        } else delay(1_500) // l'itinéraire affiché change souvent pendant les calculs
+        while (true) {
+            _state.update { it.copy(weatherLoading = true, weatherError = null) }
+            val nav = _state.value.nav?.takeIf { _state.value.screen == Screen.NAVIGATION }
+            val now = System.currentTimeMillis()
+            val base = nav?.let { timeAt(r, it.alongMeters) } ?: 0L
+            val res = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                runCatching { fr.navgps.app.routing.RouteWeatherCheck.check(r, now) { m -> now + (timeAt(r, m) - base).coerceAtLeast(0) } }
+            }
+            val w = res.getOrNull()
+            if (w != null) weatherCache = r to w
+            _state.update { it.copy(weatherLoading = false, routeWeather = w ?: it.routeWeather?.takeIf { _ -> it.weatherRoute === r },
+                weatherRoute = if (w != null) r else it.weatherRoute, weatherError = if (w == null) "Météo : pas de connexion" else null) }
+            delay(if (w != null) 30 * 60_000L else 5 * 60_000L)
+        }
+    }
+
+    private val weatherAnnounced = HashSet<String>()
+    private var weatherChecked = false
+    private val weatherKindAt = HashMap<fr.navgps.app.routing.WeatherKind, Long>()
+    @Volatile private var weatherAlertUntil = 0L
+    private var weatherAlertJob: Job? = null
+
+    /** En navigation : annonce l'entrée dans une zone de météo défavorable environ 5 minutes avant. */
+    private fun checkWeatherAhead(p: NavProgress) {
+        val s = settings.value
+        if (!s.weatherOn || !s.weatherAlerts) return
+        val st = _state.value
+        val r = st.route ?: return
+        val w = st.weather ?: return
+        val along = p.alongMeters
+        val first = !weatherChecked
+        weatherChecked = true
+        val base = timeAt(r, along)
+        for (z in w.zones) {
+            if (z.endMeters <= along) continue
+            val at = Geo.pointAt(r.points, r.cumulative, z.startMeters)
+            val key = "${z.kind}:${"%.1f".format(java.util.Locale.ROOT, at.lat)},${"%.1f".format(java.util.Locale.ROOT, at.lon)}"
+            if (key in weatherAnnounced) continue
+            val inside = z.startMeters <= along
+            val secs = (timeAt(r, z.startMeters) - base) / 1000
+            val text = when {
+                // Déjà dans la zone : annoncé au départ, ou juste après un nouvel itinéraire si cette météo n'a pas été annoncée récemment
+                inside -> if ((!first && along - z.startMeters > 3_000) || (weatherKindAt[z.kind]?.let { System.currentTimeMillis() - it < 15 * 60_000L } == true)) { weatherAnnounced += key; continue }
+                    else "Météo défavorable : ${z.kind.spoken} sur ${if (z.endMeters - along >= 1_000) "les ${Format.distanceSpoken(z.endMeters - along)} à venir" else "quelques centaines de mètres"}."
+                secs <= 330 || z.startMeters - along <= 1_000 -> {
+                    val inTxt = if (secs >= 60) "dans ${Format.durationSpoken(secs * 1000)}" else "dans ${Format.distanceSpoken(z.startMeters - along)}"
+                    val len = z.endMeters - z.startMeters
+                    "Attention, ${z.kind.spoken} $inTxt" + (if (len >= 1_000) ", sur ${Format.distanceSpoken(len)}." else ".")
+                }
+                else -> continue
+            }
+            weatherAnnounced += key
+            weatherKindAt[z.kind] = System.currentTimeMillis()
+            showWeatherAlert(z.kind.label + " " + (if (inside) "sur le trajet" else if (secs >= 60) "dans ${Format.durationShort(secs * 1000)}" else "dans ${Format.distanceShort(z.startMeters - along)}") +
+                (if (z.detail.isNotBlank()) " · ${z.detail}" else ""), text, s.soundWeather)
+            break
+        }
+    }
+
+    /** Signal rouge clignotant pendant l'annonce et 10 s après. */
+    private fun showWeatherAlert(banner: String, spoken: String, sound: String) {
+        weatherAlertUntil = System.currentTimeMillis() + 60_000 // au plus, si la fin de l'annonce n'arrive pas
+        _state.update { it.copy(weatherAlert = banner) }
+        g.voice.playSound(sound, maxAgeMs = 15_000)
+        g.voice.speak(spoken, urgent = false, maxAgeMs = 30_000) { weatherAlertUntil = System.currentTimeMillis() + 10_000 }
+        weatherAlertJob?.cancel()
+        weatherAlertJob = viewModelScope.launch {
+            while (System.currentTimeMillis() < weatherAlertUntil) delay(250)
+            _state.update { it.copy(weatherAlert = null) }
+        }
+    }
+
+    /** Ferme le signal météo (appui). */
+    fun dismissWeatherAlert() { weatherAlertUntil = 0; weatherAlertJob?.cancel(); _state.update { it.copy(weatherAlert = null) } }
+
+    // ---------------- Travaux (TomTom, trafic activé) ----------------
+    private var roadworksCache: Pair<Route, Pair<Long, List<fr.navgps.app.routing.Roadwork>>>? = null
+
+    /** Travaux autour de [r] (null = trafic ou option coupés : rien n'est envoyé), mis à jour toutes les 15 minutes. */
+    private suspend fun roadworksLoop(r: Route?, key: String) {
+        if (r == null) {
+            if (_state.value.roadworks.isNotEmpty() || _state.value.roadworksRoute != null) _state.update { it.copy(roadworks = emptyList(), roadworksRoute = null) }
+            return
+        }
+        val c = roadworksCache
+        if (c != null && c.first === r && System.currentTimeMillis() - c.second.first < 10 * 60_000L) {
+            _state.update { it.copy(roadworks = c.second.second, roadworksRoute = r) }
+            delay(15 * 60_000L - (System.currentTimeMillis() - c.second.first))
+        } else delay(1_500)
+        while (true) {
+            val res = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { runCatching { fr.navgps.app.routing.RoadworksCheck.check(key, r) } }
+            res.getOrNull()?.let { list ->
+                roadworksCache = r to (System.currentTimeMillis() to list)
+                _state.update { it.copy(roadworks = list, roadworksRoute = r) }
+            }
+            delay(if (res.isSuccess) 15 * 60_000L else 5 * 60_000L)
+        }
+    }
+
+    private val roadworksAnnounced = HashSet<String>()
+
+    /** En navigation : « Attention, travaux dans 800 mètres » (une fois par chantier). */
+    private fun checkRoadworksAhead(p: NavProgress) {
+        val s = settings.value
+        if (!s.trafficOn || !s.roadworksOn) return
+        val st = _state.value
+        if (st.roadworksRoute !== st.route) return
+        val v = p.speedKmh / 3.6
+        val lead = when { v > 22 -> 1_500.0; v > 15 -> 800.0; else -> 300.0 }
+        for (w in st.roadworks) {
+            val a = w.alongMeters ?: continue
+            val d = a - p.alongMeters
+            if (d < -30 || d > lead) continue
+            val k = "%.4f,%.4f".format(java.util.Locale.ROOT, w.location.lat, w.location.lon)
+            if (!roadworksAnnounced.add(k)) continue
+            g.voice.playSound(s.soundWeather, maxAgeMs = 10_000)
+            g.voice.speak(fr.navgps.app.routing.RoadworksCheck.phrase(w, d), urgent = false, maxAgeMs = 15_000)
+            break
+        }
+    }
+
     /** « Vous avez parcouru 12,4 kilomètres en 18 minutes. » */
     private fun travelledPhrase(t: TripSummary) =
         "Vous avez parcouru ${Format.distanceSpoken(t.distanceMeters)} en ${Format.durationSpoken(t.durationMs.coerceAtLeast(60_000))}."
@@ -1340,6 +1529,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         offRouteJob?.cancel(); offRouteJob = null
         trafficLoop?.cancel(); trafficLoop = null
         gpsWatch?.cancel(); gpsWatch = null
+        weatherAlertJob?.cancel(); weatherAlertJob = null
+        if (_state.value.weatherAlert != null) _state.update { it.copy(weatherAlert = null) }
         if (_state.value.gpsLost) _state.update { it.copy(gpsLost = false) }
         trip = null
         engine = null

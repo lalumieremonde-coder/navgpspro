@@ -223,6 +223,8 @@ class MapController(
         s.addSource(GeoJsonSource(S_STOPS))
         s.addSource(GeoJsonSource(S_SIGNALS))
         s.addImage(IMG_SIGNAL, signalBitmap())
+        s.addSource(GeoJsonSource(S_WORKS))
+        s.addImage(IMG_WORKS, RoadworksIcon.bitmap((30 * context.resources.displayMetrics.density).toInt()))
 
         val below = if (s.getLayer("label-first") != null) "label-first" else null
         fun addBelow(l: org.maplibre.android.style.layers.Layer) =
@@ -279,6 +281,13 @@ class MapController(
             PF.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(),
                 Expression.stop(13, 0.55f), Expression.stop(16, 0.85f), Expression.stop(18, 1.1f))),
             PF.iconAllowOverlap(true), PF.iconIgnorePlacement(true)).apply { minZoom = 13f })
+
+        // Travaux (TomTom, trafic activé) : panneau jaune et noir, visible dès la vue d'ensemble
+        s.addLayer(SymbolLayer(L_WORKS, S_WORKS).withProperties(
+            PF.iconImage(IMG_WORKS), PF.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            PF.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(6, 0.6f), Expression.stop(12, 0.85f), Expression.stop(16, 1.1f))),
+            PF.iconAllowOverlap(true), PF.iconIgnorePlacement(true)))
 
         // Étapes : pastilles numérotées
         s.addLayer(CircleLayer(L_STOPS, S_STOPS).withProperties(
@@ -499,6 +508,12 @@ class MapController(
         src.setGeoJson(FeatureCollection.fromFeatures(points.map { p -> Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)) }))
     }
 
+    /** Travaux à afficher (vide = aucun). */
+    fun showRoadworks(points: List<LatLon>) {
+        val src = style?.getSource(S_WORKS) as? GeoJsonSource ?: return
+        src.setGeoJson(FeatureCollection.fromFeatures(points.map { p -> Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)) }))
+    }
+
     /** Petit feu tricolore (boîtier sombre, rouge / orange / vert) dessiné à la densité de l'écran. */
     private fun signalBitmap(): android.graphics.Bitmap {
         val dp = context.resources.displayMetrics.density
@@ -547,6 +562,9 @@ class MapController(
         private const val S_SIGNALS = "navgps-signals"
         private const val L_SIGNALS = "navgps-signals"
         private const val IMG_SIGNAL = "navgps-feu"
+        private const val S_WORKS = "navgps-travaux"
+        private const val L_WORKS = "navgps-travaux"
+        private const val IMG_WORKS = "navgps-travaux"
         private const val L_STOPS = "navgps-stops"
         private const val L_STOPS_LABEL = "navgps-stops-label"
         private const val L_ALT = "nav-route-alt"

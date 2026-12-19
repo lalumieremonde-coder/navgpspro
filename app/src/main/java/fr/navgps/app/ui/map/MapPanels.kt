@@ -414,6 +414,26 @@ fun GpsLostBanner() {
     }
 }
 
+/** Météo défavorable droit devant : signal rouge clignotant pendant l'annonce et 10 s après (appui = fermer). */
+@Composable
+fun WeatherAlertBanner(text: String, onClick: () -> Unit = {}) {
+    val blink = androidx.compose.animation.core.rememberInfiniteTransition(label = "meteo")
+    val alpha by blink.animateFloat(1f, 0.25f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(450),
+            androidx.compose.animation.core.RepeatMode.Reverse), label = "meteoAlpha")
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFD32F2F).copy(alpha = 0.35f + 0.6f * alpha))
+            .border(2.dp, Color.White.copy(alpha = alpha), RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Warning, null, tint = Color.White, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = Color.White, style = MaterialTheme.typography.titleLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    }
+}
+
 // ---------------- Boutons flottants ----------------
 
 @Composable

@@ -69,6 +69,14 @@ data class AppSettings(
     val soundGps: String = "tone:12",
     /** Alerte quand le signal GPS est perdu pendant le guidage. */
     val gpsLostAlert: Boolean = true,
+    // --- Météo et travaux (1.9) ---
+    /** Prévisions météo sur le trajet (Open-Meteo). Désactivé = aucune connexion pour la météo. */
+    val weatherOn: Boolean = false,
+    /** En navigation, annoncer l'entrée dans une zone de météo défavorable (si [weatherOn]). */
+    val weatherAlerts: Boolean = true,
+    /** Travaux signalés par TomTom (carte + annonce), seulement si le trafic est activé. */
+    val roadworksOn: Boolean = true,
+    val soundWeather: String = "tone:8",
 )
 
 class SettingsRepository(private val context: Context) {
@@ -107,6 +115,10 @@ class SettingsRepository(private val context: Context) {
         val soundSpeed = stringPreferencesKey("sound_speed")
         val soundGps = stringPreferencesKey("sound_gps")
         val gpsLost = booleanPreferencesKey("gps_lost_alert")
+        val weatherOn = booleanPreferencesKey("weather_on")
+        val weatherAlerts = booleanPreferencesKey("weather_alerts")
+        val roadworksOn = booleanPreferencesKey("roadworks_on")
+        val soundWeather = stringPreferencesKey("sound_weather")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -149,6 +161,10 @@ class SettingsRepository(private val context: Context) {
         soundSpeed = this[K.soundSpeed] ?: "tone:5",
         soundGps = this[K.soundGps] ?: "tone:12",
         gpsLostAlert = this[K.gpsLost] ?: true,
+        weatherOn = this[K.weatherOn] ?: false,
+        weatherAlerts = this[K.weatherAlerts] ?: true,
+        roadworksOn = this[K.roadworksOn] ?: true,
+        soundWeather = this[K.soundWeather] ?: "tone:8",
     )
 
     suspend fun setCarIcon(v: CarIcon) = context.dataStore.edit { it[K.car] = v.name }
@@ -186,5 +202,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSoundSpeed(v: String) = context.dataStore.edit { it[K.soundSpeed] = v }
     suspend fun setSoundGps(v: String) = context.dataStore.edit { it[K.soundGps] = v }
     suspend fun setGpsLostAlert(v: Boolean) = context.dataStore.edit { it[K.gpsLost] = v }
+    suspend fun setWeatherOn(v: Boolean) = context.dataStore.edit { it[K.weatherOn] = v }
+    suspend fun setWeatherAlerts(v: Boolean) = context.dataStore.edit { it[K.weatherAlerts] = v }
+    suspend fun setRoadworksOn(v: Boolean) = context.dataStore.edit { it[K.roadworksOn] = v }
+    suspend fun setSoundWeather(v: String) = context.dataStore.edit { it[K.soundWeather] = v }
     suspend fun setOnboardingDone() = context.dataStore.edit { it[K.onboarding] = true }
 }

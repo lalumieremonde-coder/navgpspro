@@ -198,6 +198,12 @@ fun MapScreen(
                 kotlinx.coroutines.delay(300) // après un changement de style, la source est recréée vide
                 c.showSignals(signalRoute?.let { r -> r.signals.map { d -> fr.navgps.app.core.Geo.pointAt(r.points, r.cumulative, d) } } ?: emptyList())
             }
+            // Travaux signalés par TomTom (trafic activé), en aperçu et en navigation
+            val works = if (state.screen == Screen.NAVIGATION || state.screen == Screen.ROUTE_PREVIEW) state.roadworks else emptyList()
+            LaunchedEffect(c, works, darkMap, regions) {
+                kotlinx.coroutines.delay(300)
+                c.showRoadworks(works.map { it.location })
+            }
             // Aperçu : autres itinéraires voiture proposés (ou l'itinéraire de l'autre mode) ;
             // erreur de route : les deux solutions proposées
             val options = if (state.screen == Screen.ROUTE_PREVIEW && state.carOptions.size > 1 && state.route?.let { r -> state.carOptions.any { it === r } } == true)
@@ -306,6 +312,7 @@ fun MapScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.nav?.let { ManeuverBanner(it, state.rerouting) } ?: StartingBanner()
                     if (state.gpsLost && !state.simulating) GpsLostBanner()
+                    state.weatherAlert?.let { WeatherAlertBanner(it, onClick = vm::dismissWeatherAlert) }
                     if (settings.cameraAlerts) {
                         if (settings.dangerZones) state.nav?.dangerZoneRemaining?.let { DangerZoneChip(it) }
                         else state.nav?.nextCameraMeters?.let { CameraChip(it) }
@@ -479,6 +486,9 @@ fun MapScreen(
             onExport = { showExport = true },
             onOpenRegions = { showInfo = false; onOpenRegions() }, onDismiss = { showInfo = false },
             parkingOptions = state.parkingOptions, parking = state.parking, finalDestination = state.finalDestination?.name,
+            weatherOn = settings.weatherOn, weather = state.weather, weatherLoading = state.weatherLoading, weatherError = state.weatherError,
+            roadworks = if (settings.trafficOn && settings.roadworksOn && settings.tomtomKey.isNotBlank() && state.route?.mode == fr.navgps.app.routing.TravelMode.CAR)
+                state.roadworks.takeIf { state.roadworksRoute === state.route } ?: emptyList() else null,
         )
         // Avant le départ, destination en ville : où se garer ?
         if (state.parkingAsk != null) ParkingDialog(
