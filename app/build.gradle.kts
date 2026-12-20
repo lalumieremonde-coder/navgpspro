@@ -14,8 +14,8 @@ android {
         applicationId = "fr.navgps.pro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "1.10.0"
+        versionCode = 35
+        versionName = "1.10.1"
         // URL du catalogue de régions (modifiable aussi dans les Réglages de l'application).
         buildConfigField("String", "DEFAULT_CATALOG_URL", "\"\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

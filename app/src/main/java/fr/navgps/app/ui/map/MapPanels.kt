@@ -445,28 +445,48 @@ fun MapFabs(
     weather: Boolean = false, onWeather: (() -> Unit)? = null,
     muted: Boolean = false, onVolume: (() -> Unit)? = null,
     extra: (@Composable () -> Unit)? = null,
+    /** Partie affichée : tout, seulement le son (+ simulation), ou tout sauf le son (navigation : gauche / droite). */
+    part: FabPart = FabPart.ALL,
+    /** Nombre de colonnes (2 si la place manque en hauteur). */
+    columns: Int = 1,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        extra?.invoke()
-        // Volume de la voix : couper ou régler (rouge quand la voix est coupée)
-        if (onVolume != null) {
-            if (muted) Box(Modifier.size(54.dp).shadow(14.dp, CircleShape).clip(CircleShape).background(NavColors.Danger)
-                .border(1.dp, NavColors.GlassBorder, CircleShape).clickable(onClick = onVolume), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.VolumeOff, "Voix coupée", tint = Color.White)
-            } else RoundFab(Icons.AutoMirrored.Filled.VolumeUp, "Volume", onClick = onVolume)
+    val buttons = buildList<@Composable () -> Unit> {
+        if (part != FabPart.MAIN) {
+            extra?.let { add(it) }
+            // Volume de la voix : couper ou régler (rouge quand la voix est coupée)
+            if (onVolume != null) add {
+                if (muted) Box(Modifier.size(54.dp).shadow(14.dp, CircleShape).clip(CircleShape).background(NavColors.Danger)
+                    .border(1.dp, NavColors.GlassBorder, CircleShape).clickable(onClick = onVolume), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.VolumeOff, "Voix coupée", tint = Color.White)
+                } else RoundFab(Icons.AutoMirrored.Filled.VolumeUp, "Volume", onClick = onVolume)
+            }
         }
-        // Trafic en temps réel : un appui l'affiche, un autre le masque
-        RoundFab(Icons.Filled.Traffic, if (traffic) "Masquer le trafic" else "Afficher le trafic", active = traffic, onClick = onTraffic)
-        // Météo sur le trajet : un appui l'active, un autre la coupe (coupée = aucune connexion météo)
-        if (onWeather != null) RoundFab(Icons.Filled.Cloud, if (weather) "Couper la météo" else "Activer la météo", active = weather, onClick = onWeather)
-        RoundFab(Icons.Filled.ViewInAr, if (map3d) "3D" else "2D", active = map3d, onClick = onToggle3d)
-        if (showRegions) RoundFab(Icons.Filled.Download, "Cartes", onClick = onRegions)
-        // Gris : la carte ne suit pas · bleu + cible : suit, nord en haut · bleu + flèche : suit, sens de la marche
-        RoundFab(if (following && headingUp) Icons.Filled.Navigation else Icons.Filled.MyLocation,
-            when { !following -> "Recentrer sur ma position"; headingUp -> "Sens de la marche (toucher : nord en haut)"; else -> "Nord en haut (toucher : sens de la marche)" },
-            active = following, onClick = onRecenter)
+        if (part != FabPart.VOLUME) {
+            // Trafic en temps réel : un appui l'affiche, un autre le masque
+            add { RoundFab(Icons.Filled.Traffic, if (traffic) "Masquer le trafic" else "Afficher le trafic", active = traffic, onClick = onTraffic) }
+            // Météo sur le trajet : un appui l'active, un autre la coupe (coupée = aucune connexion météo)
+            if (onWeather != null) add { RoundFab(Icons.Filled.Cloud, if (weather) "Couper la météo" else "Activer la météo", active = weather, onClick = onWeather) }
+            add { RoundFab(Icons.Filled.ViewInAr, if (map3d) "3D" else "2D", active = map3d, onClick = onToggle3d) }
+            if (showRegions) add { RoundFab(Icons.Filled.Download, "Cartes", onClick = onRegions) }
+            // Gris : la carte ne suit pas · bleu + cible : suit, nord en haut · bleu + flèche : suit, sens de la marche
+            add {
+                RoundFab(if (following && headingUp) Icons.Filled.Navigation else Icons.Filled.MyLocation,
+                    when { !following -> "Recentrer sur ma position"; headingUp -> "Sens de la marche (toucher : nord en haut)"; else -> "Nord en haut (toucher : sens de la marche)" },
+                    active = following, onClick = onRecenter)
+            }
+        }
+    }
+    if (columns <= 1 || buttons.size < 2) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) { buttons.forEach { it() } }
+    } else {
+        val perCol = (buttons.size + columns - 1) / columns
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+            buttons.chunked(perCol).forEach { col -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { col.forEach { it() } } }
+        }
     }
 }
+
+enum class FabPart { ALL, VOLUME, MAIN }
 
 @Composable
 fun RoundFab(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {

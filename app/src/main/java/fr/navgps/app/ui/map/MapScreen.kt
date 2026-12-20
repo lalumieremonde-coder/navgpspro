@@ -46,6 +46,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,6 +143,13 @@ fun MapScreen(
     var tollsCollapsed by remember { mutableStateOf(true) }
     var dangersCollapsed by remember { mutableStateOf(true) }
     var sheetPx by remember { mutableIntStateOf(900) }
+    // Navigation : hauteur de l'écran, bas des bandeaux du haut, haut des panneaux de droite (pour placer les boutons)
+    var rootPx by remember { mutableIntStateOf(0) }
+    var bannerBottomPx by remember { mutableIntStateOf(0) }
+    var panelsTopPx by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val navBarPx = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density)
+    fun dpPx(v: Int) = with(density) { v.dp.roundToPx() }
 
     // Commandes de simulation repliées par défaut ; se replient seules après 6 s sans action
     var simPanelOpen by remember { mutableStateOf(false) }
@@ -144,7 +157,7 @@ fun MapScreen(
     LaunchedEffect(simPanelOpen, simTouch) { if (simPanelOpen) { kotlinx.coroutines.delay(6000); simPanelOpen = false } }
     LaunchedEffect(state.screen) { if (state.screen != Screen.NAVIGATION) simPanelOpen = false }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onSizeChanged { rootPx = it.height }) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 
         val c = controller
@@ -176,6 +189,8 @@ fun MapScreen(
                 carPos?.let { c.updatePosition(it, carBearing, state.posAnimMs) }
             }
             LaunchedEffect(c, state.headingUp) { c.headingUp = state.headingUp }
+            // Navigation : voiture juste au-dessus du bandeau du bas
+            LaunchedEffect(c, sheetPx, navBarPx) { c.navBottomPx = navBarPx + sheetPx + dpPx(12 + 46) }
             LaunchedEffect(c, state.following) {
                 c.navFollow = state.following
                 if (state.following) c.recenter()
@@ -327,12 +342,15 @@ fun MapScreen(
             }
             AnimatedVisibility(state.screen == Screen.NAVIGATION, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.nav?.let { ManeuverBanner(it, state.rerouting) } ?: StartingBanner()
-                    if (state.gpsLost && !state.simulating) GpsLostBanner()
-                    state.weatherAlert?.let { WeatherAlertBanner(it, onClick = vm::dismissWeatherAlert) }
-                    if (settings.cameraAlerts) {
-                        if (settings.dangerZones) state.nav?.dangerZoneRemaining?.let { DangerZoneChip(it) }
-                        else state.nav?.nextCameraMeters?.let { CameraChip(it) }
+                    Column(Modifier.onGloballyPositioned { bannerBottomPx = (it.positionInRoot().y + it.size.height).toInt() },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.nav?.let { ManeuverBanner(it, state.rerouting) } ?: StartingBanner()
+                        if (state.gpsLost && !state.simulating) GpsLostBanner()
+                        state.weatherAlert?.let { WeatherAlertBanner(it, onClick = vm::dismissWeatherAlert) }
+                        if (settings.cameraAlerts) {
+                            if (settings.dangerZones) state.nav?.dangerZoneRemaining?.let { DangerZoneChip(it) }
+                            else state.nav?.nextCameraMeters?.let { CameraChip(it) }
+                        }
                     }
                     // Prochaines aires et stations, à droite (repliable pour ne pas cacher la route)
                     val stops = remember(state.route, state.routeInfos[state.mode], (state.nav?.alongMeters ?: 0.0).toInt() / 50) {
@@ -346,7 +364,13 @@ fun MapScreen(
                         if (settings.cameraAlerts) upcomingDangers(state.route, state.routeInfos[state.mode], alongNow, settings.dangerZones) else emptyList()
                     }
                     if (state.offRoute == null && (stops.isNotEmpty() || tolls.isNotEmpty() || dangers.isNotEmpty())) {
-                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Les panneaux s'arrêtent au-dessus du bouton du son (en bas à droite) ; au-delà, ils défilent
+                        val maxPanelsPx = (rootPx - navBarPx - sheetPx - dpPx(22 + 54 + 10) - panelsTopPx).coerceAtLeast(dpPx(80))
+                        Column(Modifier.fillMaxWidth()
+                            .onGloballyPositioned { panelsTopPx = it.positionInRoot().y.toInt() }
+                            .heightIn(max = with(density) { maxPanelsPx.toDp() })
+                            .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (stops.isNotEmpty()) UpcomingStopsPanel(stops, stopsCollapsed, state.poiPrices, settings.vehicle?.energy?.priceKey, state.fuelIndex) { stopsCollapsed = !stopsCollapsed }
                             if (tolls.isNotEmpty()) UpcomingTollsPanel(tolls, settings.tollRatePerKm.toDouble(), tollsCollapsed) { tollsCollapsed = !tollsCollapsed }
                             if (dangers.isNotEmpty()) UpcomingDangersPanel(dangers, settings.dangerZones, dangersCollapsed) { dangersCollapsed = !dangersCollapsed }
@@ -392,9 +416,14 @@ fun MapScreen(
         if (state.screen == Screen.BROWSE || navFabs) {
             // Hauteur réelle du bandeau du bas (il grandit avec les commandes de simulation ou le choix d'itinéraire)
             val sheetDp = with(androidx.compose.ui.platform.LocalDensity.current) { sheetPx.toDp() }
-            MapFabs(
-                modifier = if (navFabs) Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 14.dp, bottom = sheetDp + 22.dp)
-                    else Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
+            // Navigation : le son seul en bas à droite ; les autres boutons à gauche, au-dessus du panneau de limitation
+            // de vitesse (réservé même s'il n'est pas affiché) et sous les bandeaux du haut (sur 2 colonnes si la place manque)
+            val leftBottomDp = 96 + 88 + 8 + 70 + 14
+            val leftCount = 4
+            val leftNeedPx = dpPx(leftCount * 54 + (leftCount - 1) * 12)
+            val leftCols = if (rootPx - navBarPx - dpPx(leftBottomDp) - leftNeedPx >= bannerBottomPx + dpPx(10)) 1 else 2
+            val fabs: @Composable (Modifier, FabPart, Int) -> Unit = { mod, part, cols -> MapFabs(
+                modifier = mod, part = part, columns = cols,
                 following = state.following,
                 map3d = settings.map3d,
                 showRegions = state.screen == Screen.BROWSE,
@@ -415,7 +444,11 @@ fun MapScreen(
                 extra = if (state.screen == Screen.NAVIGATION && state.simulating) {
                     { SimFab(state.sim.factor, simPanelOpen) { simPanelOpen = !simPanelOpen; simTouch++ } }
                 } else null,
-            )
+            ) }
+            if (navFabs) {
+                fabs(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 14.dp, bottom = sheetDp + 22.dp), FabPart.VOLUME, 1)
+                fabs(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = leftBottomDp.dp), FabPart.MAIN, leftCols)
+            } else fabs(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp), FabPart.ALL, 1)
         }
 
         // Aperçu de l'itinéraire : bouton Trafic en haut à droite (le trafic s'affiche aussi sur la carte d'ensemble)

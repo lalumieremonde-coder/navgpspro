@@ -390,6 +390,9 @@ class MapController(
         (style?.getSource(S_POS) as? GeoJsonSource)?.setGeoJson(f)
     }
 
+    /** Distance (px) entre le bas de l'écran et l'endroit où placer la voiture en navigation (0 = 3/5 de l'écran). */
+    @Volatile var navBottomPx: Int = 0
+
     private fun moveCamera(p: LatLon, bearing: Double, animate: Boolean, durationMs: Int = 900) {
         if (released) return
         val builder = CameraPosition.Builder().target(LatLng(p.lat, p.lon))
@@ -403,8 +406,12 @@ class MapController(
             smoothZoom += (target - smoothZoom) * 0.03 // très progressif : pas de « pompage » de l'échelle
             builder.bearing(if (northUp) 0.0 else bearing).tilt(if (pitch3d) 58.0 else 0.0)
                 .zoom(smoothZoom)
-                // Voiture aux 3/5 de l'écran : assez de route visible devant, et dégagée des bandeaux
-                .padding(0.0, viewHeight() * 0.35, 0.0, viewHeight() * 0.15)
+                // Voiture juste au-dessus du bandeau du bas (navBottomPx), sinon aux 3/5 de l'écran
+                .let { b ->
+                    val h = viewHeight().toDouble()
+                    val low = navBottomPx.toDouble().takeIf { it > 0 && h > 0 && h - 2 * it >= h * 0.2 }
+                    if (low != null) b.padding(0.0, h - 2 * low, 0.0, 0.0) else b.padding(0.0, h * 0.35, 0.0, h * 0.15)
+                }
         } else {
             builder.zoom(map.cameraPosition.zoom.coerceAtLeast(14.5))
                 .bearing(if (headingUp) bearing else 0.0)
