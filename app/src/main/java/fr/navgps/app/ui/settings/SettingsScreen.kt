@@ -304,6 +304,14 @@ fun SettingsScreen(onBack: () -> Unit, onOpenTrips: () -> Unit = {}) {
                         )
                     }
                     voiceError?.let { Text(it, color = NavColors.Danger) }
+                    Text("Partager le journal des annonces", color = NavColors.Cyan, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp).clickable {
+                            val text = "Journal des annonces NavGPS Pro\n" + app.voice.journalText().ifBlank { "(vide)" }
+                            runCatching { context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+                                .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), "Partager le journal des annonces")) }
+                        })
+                    Text("Si une annonce manque pendant un trajet, partagez ce journal juste après : il indique chaque annonce dite, en attente ou abandonnée, et chaque recalcul.",
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
                     Text("Ces voix téléchargées sont aussi utilisables par les autres applications : Paramètres Android › Accessibilité (ou Gestion générale) › Synthèse vocale › Moteur préféré › NavGPS Pro.",
                         color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
                 }

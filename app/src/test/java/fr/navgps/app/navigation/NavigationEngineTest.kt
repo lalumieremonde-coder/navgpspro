@@ -155,4 +155,39 @@ class NavigationEngineTest {
         assertTrue("annonce à 300 m attendue", second.any { it.first in 640.0..700.0 })
         assertTrue("consigne immédiate attendue", second.any { it.first >= 880.0 })
     }
+
+    /**
+     * Gérald 1.9.3 : plus de 40 recalculs de suite. Nouvel itinéraire qui part d'une route voisine (chemin, voie que
+     * le calcul n'emprunte pas) : pas de recalcul tant qu'on s'en rapproche.
+     */
+    @Test fun noRerouteWhileJoiningNewRoute() {
+        // Itinéraire est-ouest ; on roule vers le nord depuis 200 m au sud pour le rejoindre
+        val r = route((0..20).map { LatLon(43.6, 1.40 + it * 0.002) })
+        val eng = NavigationEngine(r)
+        eng.update(fix(LatLon(43.6, 1.40), 90f)) {}
+        eng.replaceRoute(r)
+        var reroutes = 0
+        var t = System.currentTimeMillis()
+        for (i in 0..18) {
+            val p = LatLon(43.6 - 0.0018 + i * 0.0001, 1.41)
+            eng.update(Fix(p, 0f, 10f, 5f, t)) { if (it is NavEvent.RerouteNeeded) reroutes++ }
+            t += 1000
+        }
+        assertEquals(0, reroutes)
+    }
+
+    /** On ne retrouve jamais l'itinéraire : les recalculs s'espacent (au plus un par minute), jamais en boucle toutes les 4 s. */
+    @Test fun reroutesBackOffWhenRouteNeverJoined() {
+        val r = route((0..20).map { LatLon(43.6, 1.40 + it * 0.002) })
+        val eng = NavigationEngine(r)
+        var reroutes = 0
+        var t = System.currentTimeMillis()
+        // 10 minutes à 15 m/s vers le sud, en s'éloignant ; chaque recalcul redonne le même itinéraire
+        for (i in 0 until 600) {
+            val p = LatLon(43.599 - i * 15.0 / 111_000, 1.41)
+            eng.update(Fix(p, 180f, 15f, 5f, t)) { if (it is NavEvent.RerouteNeeded) { reroutes++; eng.replaceRoute(r) } }
+            t += 1000
+        }
+        assertTrue("recalculs : $reroutes", reroutes in 2..15)
+    }
 }

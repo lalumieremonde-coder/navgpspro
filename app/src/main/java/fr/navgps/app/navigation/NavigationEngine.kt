@@ -49,7 +49,12 @@ data class NavProgress(
 /** Événements produits par le moteur. */
 sealed class NavEvent {
     /** [maxAgeMs] : au-delà, l'annonce n'est plus d'actualité si elle a dû attendre la fin d'une autre. */
-    data class Speak(val text: String, val urgent: Boolean = false, val maxAgeMs: Long = 15_000) : NavEvent()
+    /**
+     * [refresh] : texte remis à jour au moment où la voix est libre (distance actuelle), ou null si l'annonce
+     * n'a plus lieu d'être ; une annonce qui attend n'est donc plus perdue ni dite avec une distance périmée.
+     */
+    data class Speak(val text: String, val urgent: Boolean = false, val maxAgeMs: Long = 15_000,
+                     val refresh: (() -> String?)? = null) : NavEvent()
     data class RerouteNeeded(val from: LatLon, val bearing: Double?) : NavEvent()
     data object Arrived : NavEvent()
     /** Bip d'avertissement (radar / zone de danger). */
@@ -70,13 +75,22 @@ class NavigationEngine(
     var route: Route = route
         private set
 
-    private var lastAlong = 0.0
+    @Volatile private var lastAlong = 0.0
     private var lastSegment = 0
     private var offRouteCount = 0
     private var lastFixAt = 0L
     private var behindCount = 0
     private var aheadCount = 0
     private var lastRerouteAt = 0L
+    /** Recalculs de suite sans retrouver l'itinéraire : l'intervalle entre deux recalculs s'allonge (plus de boucle). */
+    private var rerouteStreak = 0
+    private var onRouteStreak = 0
+    /**
+     * Itinéraire qui ne part pas de la position (chemin, parking ou voie que le calcul n'emprunte pas) : on rejoint
+     * d'abord l'itinéraire. Pas de recalcul tant qu'on s'en rapproche (valeur = écart le plus faible atteint).
+     */
+    private var approachMin: Double? = null
+    private var freshRoute = true
     private val spoken = HashMap<Int, MutableSet<Int>>() // index manœuvre -> paliers annoncés
     /** Distance à laquelle chaque manœuvre a été annoncée pour la dernière fois (pas de redite trop rapprochée). */
     private val lastSaidAt = HashMap<Int, Double>()
@@ -126,6 +140,7 @@ class NavigationEngine(
 
     fun replaceRoute(newRoute: Route) {
         route = newRoute
+        freshRoute = true
         lastAlong = 0.0
         lastSegment = 0
         offRouteCount = 0; behindCount = 0; aheadCount = 0
@@ -173,12 +188,23 @@ class NavigationEngine(
         val tolerance = (if (mode == TravelMode.CAR) 35.0 else 25.0) + min(fix.accuracyM.toDouble(), 40.0)
         val headingMismatch = fix.bearing != null && speed > 4 &&
             kotlin.math.abs(Geo.angleDiff(fix.bearing.toDouble(), p.segmentBearing)) > 120
-        val off = !simulated && (p.offsetMeters > tolerance || headingMismatch)
+        // Juste après un recalcul, l'itinéraire part peut-être d'une route voisine : mode « rejoindre »
+        if (freshRoute) { freshRoute = false; approachMin = if (!simulated && p.offsetMeters > tolerance) p.offsetMeters else null }
+        approachMin?.let { m ->
+            if (p.offsetMeters <= tolerance) approachMin = null else approachMin = min(m, p.offsetMeters)
+        }
+        // En approche : écart toléré tant qu'on ne s'éloigne pas nettement (300 m) de l'itinéraire
+        val approaching = approachMin?.let { p.offsetMeters < it + 300 } == true
+        val off = !simulated && !approaching && (p.offsetMeters > tolerance || headingMismatch)
         offRouteCount = if (off) offRouteCount + 1 else 0
-        val onRoute = offRouteCount < 3
+        val onRoute = offRouteCount < 3 && !approaching
+        if (onRoute) { if (++onRouteStreak >= 5) rerouteStreak = 0 } else onRouteStreak = 0
 
-        if (!onRoute && fix.timeMillis - lastRerouteAt > 4_000) {
+        // 4 s, puis 10 s, 20 s, 40 s, 60 s au plus entre deux recalculs si l'on ne retrouve jamais l'itinéraire
+        val gap = when (rerouteStreak) { 0, 1 -> 4_000L; 2 -> 10_000L; 3 -> 20_000L; 4 -> 40_000L; else -> 60_000L }
+        if (offRouteCount >= 3 && fix.timeMillis - lastRerouteAt > gap) {
             lastRerouteAt = fix.timeMillis
+            rerouteStreak++
             // Cap transmis seulement en mouvement (à l'arrêt, le cap GPS n'a pas de sens)
             emit(NavEvent.RerouteNeeded(fix.position, fix.bearing?.toDouble()?.takeIf { speed > 2.5 }))
         }
@@ -243,8 +269,8 @@ class NavigationEngine(
                 longAnnounced += nextIdx
                 // La première consigne vient d'être dite : ne pas la répéter aussitôt
                 val done = spoken.getOrPut(nextIdx) { mutableSetOf() }
-                done += 2000
-                FAR_MARKS.filter { it >= distToNext }.forEach { done += it.toInt() }
+                done += TIER_FAR
+                stages(speed, next).filter { it.second >= distToNext && it.first != IMMEDIATE }.forEach { done += it.first }
                 lastSaidAt[nextIdx] = distToNext
             }
         }
@@ -384,17 +410,25 @@ class NavigationEngine(
      * Paliers d'annonce, du plus lointain au plus proche ; le dernier est l'annonce immédiate.
      * Sur voie rapide : 2 km, 1 km, 400 m puis 8 s avant (les sorties doivent être connues tôt).
      */
-    private fun stages(speedMps: Double): List<Double> = when (mode) {
-        // Voie rapide (> 80 km/h) : 2 km, 1 km, 400 m, puis 8 s avant
-        // Route (> 55 km/h) : 1 km, 300 m, puis 6 s avant
-        // En ville : 300 m puis 6 s avant (pas d'annonce à 1 km : trop tôt, et trop de paroles)
-        TravelMode.CAR -> when {
-            speedMps > 22 -> listOf(2000.0, 1000.0, 400.0, max(40.0, speedMps * 8))
-            speedMps > 15 -> listOf(1000.0, 300.0, max(40.0, speedMps * 6))
-            else -> listOf(300.0, max(35.0, speedMps * 6))
+    private fun stages(speedMps: Double, m: Maneuver? = null): List<Pair<Int, Double>> {
+        val all: List<Pair<Int, Double>> = when (mode) {
+            // Gérald 1.9.3 : au moins 1 min puis 30 s avant sur route et voie rapide (sorties, changements de direction)
+            // Voie rapide (> 80 km/h) : ~70 s (2 km au moins), ~35 s (1 km), ~15 s (400 m), puis 9 s avant
+            // Route (> 55 km/h) : ~60 s (1 km au moins), ~30 s (400 m), puis 7 s avant
+            // En ville : 300 m puis 6 s avant (pas d'annonce à 1 km : trop tôt, et trop de paroles)
+            TravelMode.CAR -> when {
+                speedMps > 22 -> listOf(TIER_FAR to max(2000.0, speedMps * 70), TIER_MID to max(1000.0, speedMps * 35),
+                    TIER_NEAR to max(400.0, speedMps * 15), IMMEDIATE to max(40.0, speedMps * 9))
+                speedMps > 15 -> listOf(TIER_FAR to max(1000.0, speedMps * 60), TIER_MID to max(400.0, speedMps * 30), IMMEDIATE to max(40.0, speedMps * 7))
+                else -> listOf(TIER_NEAR to 300.0, IMMEDIATE to max(35.0, speedMps * 6))
+            }
+            TravelMode.BIKE -> listOf(TIER_MID to 300.0, TIER_NEAR to 100.0, IMMEDIATE to max(20.0, speedMps * 4))
+            else -> listOf(TIER_MID to 200.0, TIER_NEAR to 60.0, IMMEDIATE to 15.0)
         }
-        TravelMode.BIKE -> listOf(300.0, 100.0, max(20.0, speedMps * 4))
-        else -> listOf(200.0, 60.0, 15.0)
+        // Ronds-points : moins de paroles (une annonce environ 30 s avant, puis la consigne immédiate)
+        return if (mode == TravelMode.CAR && m?.type == ManeuverType.ROUNDABOUT && all.any { it.first == TIER_MID })
+            all.filter { it.first == TIER_MID || it.first == IMMEDIATE }
+        else all
     }
 
     /**
@@ -432,12 +466,12 @@ class NavigationEngine(
     ) {
         val done = spoken.getOrPut(idx) { mutableSetOf() }
         if (ALL_DONE in done) return
-        val marks = stages(speedMps)
+        val marks = stages(speedMps, m)
         val last = marks.size - 1
         var stage = -1
-        for (k in marks.indices) if (dist <= marks[k]) stage = k
-        // Paliers repérés par leur distance (la liste change avec la vitesse) ; l'annonce immédiate par IMMEDIATE
-        fun key(k: Int) = if (k == last) IMMEDIATE else marks[k].toInt()
+        for (k in marks.indices) if (dist <= marks[k].second) stage = k
+        // Paliers repérés par leur rang (loin, mi-distance, près, immédiat) : leur distance suit la vitesse
+        fun key(k: Int) = marks[k].first
         if (stage < 0 || key(stage) in done) return
         // Manœuvre précédente pas encore finie (on tourne encore dans le rond-point) ou tout juste finie :
         // on attend avant d'annoncer la suivante, sinon on entend la sortie du rond-point SUIVANT en entrant
@@ -446,18 +480,26 @@ class NavigationEngine(
         if (m.type == ManeuverType.ARRIVE && stage < last) { done += key(stage); return }
         // Ne pas annoncer un palier plus lointain si on est déjà plus près
         for (k in 0..stage) done += key(k)
-        FAR_MARKS.filter { it >= dist }.forEach { done += it.toInt() }
         // Pas d'annonce « lointaine » pour une manœuvre très proche du départ de la précédente
-        if (stage == 0 && dist < marks[1] * 1.2) return
+        if (stage == 0 && last >= 1 && dist < marks[1].second * 1.2) return
         // Déjà annoncée un peu avant (« dans 400 m » puis « dans 300 m ») : on ne la redit pas
-        if (stage < last && lastSaidAt[idx]?.let { it < marks[stage] * 1.6 } == true) return
+        if (stage < last && lastSaidAt[idx]?.let { it < marks[stage].second * 1.6 } == true) return
         lastSaidAt[idx] = dist
         val chained = then?.takeIf { it.type != ManeuverType.ARRIVE && it.type != ManeuverType.VIA && it.atMeters - (m.endMeters ?: m.atMeters) < chainGap(speedMps) }
         val hint = signalHint(m, alongMeters)
+        val lanes = laneVoice && stage > 0
+        val side = if (lanes) laneSide(m) else null
         val text = if (stage == last) phrases.now(m, chained, hint)
-            else phrases.inDistance(m, dist, withLanes = laneVoice && stage > 0, then = chained, landmark = hint,
-                laneSide = if (laneVoice && stage > 0) laneSide(m) else null)
-        emit(NavEvent.Speak(text, urgent = stage == last, maxAgeMs = if (stage == last) 5_000 else 10_000))
+            else phrases.inDistance(m, dist, withLanes = lanes, then = chained, landmark = hint, laneSide = side)
+        // Si la voix est occupée, l'annonce attend et sera dite avec la distance du moment (ou abandonnée si la
+        // consigne immédiate est proche) : elle n'est plus perdue
+        val immediateAt = marks[last].second
+        val refresh: (() -> String?)? = if (stage == last) null else ({
+            val d = m.atMeters - lastAlong
+            if (d <= immediateAt * 1.3) null
+            else phrases.inDistance(m, d, withLanes = lanes, then = chained, landmark = signalHint(m, lastAlong), laneSide = side)
+        })
+        emit(NavEvent.Speak(text, urgent = stage == last, maxAgeMs = if (stage == last) 5_000 else 60_000, refresh = refresh))
     }
 
     /**
@@ -474,9 +516,10 @@ class NavigationEngine(
 
     companion object {
         private const val IMMEDIATE = -1
+        private const val TIER_FAR = 1
+        private const val TIER_MID = 2
+        private const val TIER_NEAR = 3
         private const val ALL_DONE = -2
-        /** Toutes les distances d'annonce possibles (voiture, vélo, piéton). */
-        private val FAR_MARKS = listOf(2000.0, 1000.0, 400.0, 300.0, 200.0, 100.0, 60.0)
         private val SIGNAL_TURNS = setOf(
             ManeuverType.LEFT, ManeuverType.RIGHT, ManeuverType.SLIGHT_LEFT, ManeuverType.SLIGHT_RIGHT,
             ManeuverType.SHARP_LEFT, ManeuverType.SHARP_RIGHT, ManeuverType.KEEP_LEFT, ManeuverType.KEEP_RIGHT, ManeuverType.UTURN,

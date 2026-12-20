@@ -398,7 +398,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleEvent(ev: NavEvent) {
         if (ev is NavEvent.RerouteNeeded && (_state.value.simulating || _state.value.offRoute != null)) return
         when (ev) {
-            is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent, ev.maxAgeMs)
+            is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent, ev.maxAgeMs, refresh = ev.refresh)
             is NavEvent.Beep -> beep()
             is NavEvent.Sound -> g.voice.playSound(if (ev.kind == "speed") settings.value.soundSpeed else settings.value.soundDanger)
             is NavEvent.Arrived -> {
@@ -447,6 +447,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             // Plusieurs recalculs de suite : le conducteur suit sa propre route ; on ne propose plus d'y revenir
             val insisting = rerouteTimes.size >= 3
             val (back, fresh) = withContext(Dispatchers.Default) { offRouteOptions(from, dest, orig, along, mode, heading, withBack = !insisting) }
+            g.voice.note("Recalcul n°${rerouteTimes.size} en 2 min, position %.5f,%.5f, cap %s : retour %s, nouvel itinéraire %s".format(java.util.Locale.ROOT,
+                from.lat, from.lon, heading?.toInt()?.toString() ?: "inconnu",
+                back?.let { Format.distanceShort(it.distanceMeters) } ?: "aucun", fresh?.let { Format.distanceShort(it.distanceMeters) } ?: "aucun"))
             if (engine !== eng || _state.value.screen != Screen.NAVIGATION) {
                 _state.update { it.copy(rerouting = false) }
                 return@launch
@@ -1519,7 +1522,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         weatherAlertUntil = System.currentTimeMillis() + 60_000 // au plus, si la fin de l'annonce n'arrive pas
         _state.update { it.copy(weatherAlert = banner) }
         g.voice.playSound(sound, maxAgeMs = 15_000)
-        g.voice.speak(spoken, urgent = false, maxAgeMs = 30_000) { weatherAlertUntil = System.currentTimeMillis() + 10_000 }
+        g.voice.speak(spoken, urgent = false, maxAgeMs = 30_000, onDone = { weatherAlertUntil = System.currentTimeMillis() + 10_000 })
         weatherAlertJob?.cancel()
         weatherAlertJob = viewModelScope.launch {
             while (System.currentTimeMillis() < weatherAlertUntil) delay(250)

@@ -123,23 +123,38 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
      * Une annonce urgente (consigne immédiate) passe avant les annonces ordinaires encore en attente, qui sont
      * abandonnées ; une annonce qui attend depuis plus de [maxAgeMs] n'est plus d'actualité et n'est pas dite.
      */
-    fun speak(text0: String, urgent: Boolean = false, maxAgeMs: Long = 15_000, onDone: (() -> Unit)? = null) {
+    fun speak(text0: String, urgent: Boolean = false, maxAgeMs: Long = 15_000, onDone: (() -> Unit)? = null,
+              refresh: (() -> String?)? = null) {
         if (!enabled || text0.isBlank()) { onDone?.invoke(); return }
-        val text = fr.navgps.app.navigation.SpeechText.forSpeech(text0)
         val myGen = generation.get()
         val seq = seqCounter.incrementAndGet()
         if (urgent) lastUrgentSeq.set(seq)
         val queuedAt = System.currentTimeMillis()
         executor.execute {
             try {
-                if (generation.get() != myGen) return@execute // tout a été arrêté (fin du guidage…)
-                if (!urgent && lastUrgentSeq.get() > seq) return@execute // dépassée par une consigne immédiate
-                if (System.currentTimeMillis() - queuedAt > maxAgeMs) return@execute // plus d'actualité
+                if (generation.get() != myGen) { log("arrêtée", text0); return@execute } // tout a été arrêté (fin du guidage…)
+                if (!urgent && lastUrgentSeq.get() > seq) { log("remplacée par une consigne immédiate", text0); return@execute }
+                val waited = System.currentTimeMillis() - queuedAt
+                if (waited > maxAgeMs) { log("trop ancienne (${waited / 1000} s)", text0); return@execute }
+                // Annonce qui a attendu : texte remis à jour (distance actuelle) ou abandonnée si plus utile
+                val t0 = if (refresh != null && waited > 2_000) runCatching { refresh() }.getOrNull() ?: run { log("plus utile après ${waited / 1000} s", text0); return@execute } else text0
+                val text = fr.navgps.app.navigation.SpeechText.forSpeech(t0)
+                val start = System.currentTimeMillis()
                 val engine = piper
                 if (engine != null) speakPiper(engine, text, myGen) else speakAndroid(text, myGen)
+                log("dite (attente ${waited / 1000} s, durée ${(System.currentTimeMillis() - start) / 1000} s)", t0)
             } finally { onDone?.let { runCatching { it() } } }
         }
     }
+
+    /** Journal des dernières annonces (Réglages › Guidage vocal › Journal des annonces), pour comprendre une annonce manquée. */
+    private val journal = java.util.ArrayDeque<String>()
+    private fun log(status: String, text: String) {
+        val line = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date()) + " · " + status + " · " + text.take(140)
+        synchronized(journal) { journal.addLast(line); while (journal.size > 200) journal.removeFirst() }
+    }
+    fun note(text: String) = log("info", text)
+    fun journalText(): String = synchronized(journal) { journal.joinToString("\n") }
 
     /**
      * Son d'alerte, dans la même file que les annonces : il ne coupe pas une phrase en cours,
