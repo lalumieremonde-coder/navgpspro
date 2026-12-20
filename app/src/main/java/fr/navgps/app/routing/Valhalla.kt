@@ -26,6 +26,8 @@ data class VLocation(
     val type: String = "break",
     /** Passage près d'une ville : sur une route principale à double sens, pas sur une autoroute ni une bretelle. */
     val cityVia: Boolean = false,
+    /** Cap de la voiture (degrés) : l'itinéraire part dans le sens où l'on roule (recalcul en route), pas par un demi-tour. */
+    val heading: Double? = null,
 )
 
 enum class BikeType(val valhalla: String, val label: String) {
@@ -89,6 +91,7 @@ object ValhallaJson {
             val o = JSONObject().put("lat", l.p.lat).put("lon", l.p.lon)
             val first = i == 0; val last = i == locs.size - 1
             o.put("type", if (first || last) "break" else l.type)
+            if (l.heading != null) { o.put("heading", ((l.heading % 360 + 360) % 360).toInt()); o.put("heading_tolerance", 45) }
             if (l.cityVia) {
                 o.put("search_filter", JSONObject().put("max_road_class", "primary").put("min_road_class", "tertiary").put("exclude_ramp", true))
             }

@@ -175,45 +175,47 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
         return q.takeIf { Geo.distance(p, it) <= maxMeters }
     }
 
-    fun route(from: LatLon, to: LatLon, mode: TravelMode, preferredRegion: String? = null, mainRoads: Boolean = false): RouteResult {
+    /** [heading] : cap actuel (recalcul en route) ; l'itinéraire part alors dans le sens de la marche. */
+    fun route(from: LatLon, to: LatLon, mode: TravelMode, preferredRegion: String? = null, mainRoads: Boolean = false, heading: Double? = null): RouteResult {
         lastMultiError = null
         if (engines.isEmpty()) return RouteResult.Failure(NO_TILES)
         if (needsSeveralMaps(from, to)) return crossDataset(from, to, mode, mainRoads)?.let { RouteResult.Success(it) }
             ?: RouteResult.Failure(lastMultiError ?: "Aucun passage trouvé entre les cartes installées.")
         val ds = datasetAt(from) ?: datasetAt(to) ?: return RouteResult.Failure(NO_TILES)
-        return runCatching { compute(ds, listOf(VLocation(from), VLocation(to)), mode, mainRoads, 0, false).first().route }
+        return runCatching { compute(ds, listOf(VLocation(from, heading = heading), VLocation(to)), mode, mainRoads, 0, false).first().route }
             .fold({ RouteResult.Success(it) }, { RouteResult.Failure(friendly(it)) })
     }
 
     /** Passage par des points (retour vers l'itinéraire, étapes). */
     fun routeVia(points: List<LatLon>, mode: TravelMode, preferredRegion: String? = null, mainRoads: Boolean = false,
-                 announceVia: Boolean = false): RouteResult {
+                 announceVia: Boolean = false, heading: Double? = null): RouteResult {
         lastMultiError = null
         if (engines.isEmpty()) return RouteResult.Failure(NO_TILES)
-        if (points.size == 2) return route(points[0], points[1], mode, preferredRegion, mainRoads)
+        if (points.size == 2) return route(points[0], points[1], mode, preferredRegion, mainRoads, heading)
         val dss = points.map { datasetAt(it) }
         if (dss.all { it != null && it == dss[0] }) {
-            val locs = points.map { p ->
+            val locs = points.mapIndexed { i, p ->
                 val city = p in cityPoints
-                VLocation(p, type = if (city || !announceVia) "through" else "break_through", cityVia = city)
+                VLocation(p, type = if (city || !announceVia) "through" else "break_through", cityVia = city, heading = if (i == 0) heading else null)
             }
             return runCatching { compute(dss[0]!!, locs, mode, mainRoads, 0, announceVia).first().route }
                 .fold({ RouteResult.Success(it) }, { RouteResult.Failure(friendly(it)) })
         }
         // Points dans des jeux de tuiles différents : tronçon par tronçon, mis bout à bout
-        val legs = points.zipWithNext().map { (a, b) -> route(a, b, mode, preferredRegion, mainRoads) }
+        val legs = points.zipWithNext().mapIndexed { i, (a, b) -> route(a, b, mode, preferredRegion, mainRoads, if (i == 0) heading else null) }
         val ok = legs.mapNotNull { (it as? RouteResult.Success)?.route }
         return if (ok.size == legs.size) RouteResult.Success(MultiRegionPlanner.concat(ok, announceVia))
         else RouteResult.Failure((legs.firstOrNull { it is RouteResult.Failure } as? RouteResult.Failure)?.message ?: "Itinéraire introuvable.")
     }
 
     /** Itinéraire avec étapes (adresses = points de passage, villes = passer par la ville ou à côté). */
-    fun routeWithStops(from: LatLon, to: LatLon, stops: List<Waypoint>, mode: TravelMode, mainRoads: Boolean = false): RouteResult {
-        if (stops.isEmpty()) return route(from, to, mode, mainRoads = mainRoads)
+    fun routeWithStops(from: LatLon, to: LatLon, stops: List<Waypoint>, mode: TravelMode, mainRoads: Boolean = false, heading: Double? = null): RouteResult {
+        if (stops.isEmpty()) return route(from, to, mode, mainRoads = mainRoads, heading = heading)
         var err: String? = null
         val r = StopPlanner.plan(from, to, stops,
             via = { pts ->
-                val res = if (pts.size == 2) route(pts[0], pts[1], mode, mainRoads = mainRoads) else routeVia(pts, mode, mainRoads = mainRoads, announceVia = true)
+                val h = if (pts[0] == from) heading else null
+                val res = if (pts.size == 2) route(pts[0], pts[1], mode, mainRoads = mainRoads, heading = h) else routeVia(pts, mode, mainRoads = mainRoads, announceVia = true, heading = h)
                 (res as? RouteResult.Success)?.route.also { if (res is RouteResult.Failure) err = res.message }
             },
             snapCity = { w -> snapNearCity(w.location, mode) },

@@ -179,7 +179,8 @@ class NavigationEngine(
 
         if (!onRoute && fix.timeMillis - lastRerouteAt > 4_000) {
             lastRerouteAt = fix.timeMillis
-            emit(NavEvent.RerouteNeeded(fix.position, fix.bearing?.toDouble()))
+            // Cap transmis seulement en mouvement (à l'arrêt, le cap GPS n'a pas de sens)
+            emit(NavEvent.RerouteNeeded(fix.position, fix.bearing?.toDouble()?.takeIf { speed > 2.5 }))
         }
 
         if (onRoute) {

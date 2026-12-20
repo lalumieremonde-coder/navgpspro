@@ -412,7 +412,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (pk != null && fd != null) g.voice.speak("Vous pouvez vous garer ici. ${fd.name} est à ${Format.distanceSpoken(pk.walkMeters)} à pied, " +
                     "environ ${Format.durationSpoken(pk.walkMillis)} de marche.", urgent = false)
             }
-            is NavEvent.RerouteNeeded -> reroute(ev.from)
+            is NavEvent.RerouteNeeded -> reroute(ev.from, heading = ev.bearing)
         }
     }
 
@@ -424,7 +424,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * (1 = revenir à l'itinéraire, 2 = nouvel itinéraire), annoncées et affichées avec durée et distance.
      * Sans choix au bout de 20 s, la plus rapide est prise automatiquement.
      */
-    private fun reroute(from: LatLon, test: Boolean = false) {
+    /** Heures des derniers recalculs (pour ne pas répéter la même phrase en boucle). */
+    private val rerouteTimes = ArrayDeque<Long>()
+    private var lastReroutePhraseAt = 0L
+
+    /** Cap de la dernière vraie position, si l'on roule (pour recalculer dans le sens de la marche). */
+    private fun currentHeading(): Double? = lastRealFix?.takeIf { (it.speedMps ?: 0f) > 2.5f }?.bearing?.toDouble()
+
+    private fun reroute(from: LatLon, test: Boolean = false, heading: Double? = null) {
         val dest = _state.value.selected?.location ?: return
         val s0 = _state.value
         if (s0.rerouting || s0.offRoute != null || (s0.simulating && !test)) return
@@ -434,7 +441,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val orig = eng.route
             val along = if (test) _state.value.sim.along else eng.alongMeters
-            val (back, fresh) = withContext(Dispatchers.Default) { offRouteOptions(from, dest, orig, along, mode) }
+            val now = System.currentTimeMillis()
+            while (rerouteTimes.isNotEmpty() && now - rerouteTimes.first() > 120_000) rerouteTimes.removeFirst()
+            rerouteTimes.addLast(now)
+            // Plusieurs recalculs de suite : le conducteur suit sa propre route ; on ne propose plus d'y revenir
+            val insisting = rerouteTimes.size >= 3
+            val (back, fresh) = withContext(Dispatchers.Default) { offRouteOptions(from, dest, orig, along, mode, heading, withBack = !insisting) }
             if (engine !== eng || _state.value.screen != Screen.NAVIGATION) {
                 _state.update { it.copy(rerouting = false) }
                 return@launch
@@ -446,8 +458,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 back == null || fresh == null || (similar && !test) -> {
                     // Une seule solution raisonnable : on l'applique, comme avant
                     // Toujours dit à voix haute : le conducteur ne regarde pas l'écran
-                    g.voice.speak(if (mode == TravelMode.CAR) "Vous avez quitté l'itinéraire. Nouvel itinéraire calculé." else phrases.rerouting(mode),
-                        urgent = true, maxAgeMs = 20_000)
+                    // Phrase complète une fois ; si l'on recalcule encore peu après, simplement « Nouvel itinéraire. »
+                    val t = System.currentTimeMillis()
+                    val text = when {
+                        t - lastReroutePhraseAt < 45_000 -> "Nouvel itinéraire."
+                        mode == TravelMode.CAR -> "Vous avez quitté l'itinéraire. Nouvel itinéraire calculé."
+                        else -> phrases.rerouting(mode)
+                    }
+                    lastReroutePhraseAt = t
+                    g.voice.speak(text, urgent = true, maxAgeMs = 20_000)
                     applyRoute(eng, (fresh ?: back)!!)
                 }
                 else -> {
@@ -472,20 +491,29 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun offRouteOptions(from: LatLon, dest: LatLon, orig: Route, along: Double, mode: TravelMode): Pair<Route?, Route?> {
+    /**
+     * Les deux solutions après une erreur de route. [heading] : cap de la voiture ; les itinéraires partent alors
+     * dans le sens où l'on roule (sans cap, Valhalla pouvait partir par un demi-tour sur place, aussitôt
+     * refusé par le guidage : recalcul en boucle, Gérald 1.9.2).
+     */
+    private fun offRouteOptions(from: LatLon, dest: LatLon, orig: Route, along: Double, mode: TravelMode,
+                                heading: Double? = null, withBack: Boolean = true): Pair<Route?, Route?> {
+        val h = heading?.takeIf { mode == TravelMode.CAR }
         val main = settings.value.mainRoads
         val ahead = if (mode == TravelMode.CAR) 400.0 else 100.0
         val total = orig.cumulative.lastOrNull() ?: 0.0
         val rest = remainingStops(orig, along + ahead)
-        val back = if (along + ahead < total - 50) {
+        val back = if (withBack && along + ahead < total - 50) {
             val rejoin = Geo.pointAt(orig.points, orig.cumulative, along + ahead)
             (runCatching {
-                if (rest.isEmpty()) g.router.routeVia(listOf(from, rejoin, dest), mode, orig.regionId, main)
-                else g.router.routeWithStops(from, dest, listOf(fr.navgps.app.routing.Waypoint("", rejoin, cityOnly = false, announce = false)) + rest, mode, main)
+                if (rest.isEmpty()) g.router.routeVia(listOf(from, rejoin, dest), mode, orig.regionId, main, heading = h)
+                else g.router.routeWithStops(from, dest, listOf(fr.navgps.app.routing.Waypoint("", rejoin, cityOnly = false, announce = false)) + rest, mode, main, h)
             }.getOrNull() as? RouteResult.Success)?.route
         } else null
-        val fresh = (runCatching { if (rest.isEmpty()) g.router.route(from, dest, mode, orig.regionId, main) else g.router.routeWithStops(from, dest, rest, mode, main) }
+        fun freshWith(hh: Double?) = (runCatching { if (rest.isEmpty()) g.router.route(from, dest, mode, orig.regionId, main, hh) else g.router.routeWithStops(from, dest, rest, mode, main, hh) }
             .getOrNull() as? RouteResult.Success)?.route
+        // Aucune route dans ce sens près de la position (cap imprécis) : calcul sans cap
+        val fresh = freshWith(h) ?: if (h != null) freshWith(null) else null
         return back?.takeIf { it.points.size >= 2 } to fresh?.takeIf { it.points.size >= 2 }
     }
 
@@ -513,7 +541,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val dest = _state.value.selected?.location
         viewModelScope.launch {
             val fresh = if (from != null && dest != null && !c.test && System.currentTimeMillis() - c.shownAt > 3_000) withContext(Dispatchers.Default) {
-                val (b, f) = offRouteOptions(from, dest, eng.route, eng.alongMeters, _state.value.mode)
+                val (b, f) = offRouteOptions(from, dest, eng.route, eng.alongMeters, _state.value.mode, currentHeading())
                 if (i == 0) b else f
             } else null
             if (engine === eng && _state.value.screen == Screen.NAVIGATION) applyRoute(eng, fresh ?: chosen)
@@ -1299,6 +1327,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         trip = TripTracker(simulate)
         weatherAnnounced.clear(); weatherKindAt.clear(); roadworksAnnounced.clear(); weatherChecked = false
+        rerouteTimes.clear(); lastReroutePhraseAt = 0L
         // Trajet guidé à vélo : enregistré pour l'analyse de performance (Mes sorties à vélo)
         if (!simulate && route.mode == TravelMode.BIKE && settings.value.autoRecordBike && fr.navgps.app.ride.RideRecorderService.live.value == null) {
             runCatching { fr.navgps.app.ride.RideRecorderService.start(getApplication(), settings.value.bikeSetup, "Vers ${_state.value.selected?.name.orEmpty()}") }
