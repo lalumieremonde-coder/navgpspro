@@ -345,11 +345,15 @@ fun OffRoutePanel(choice: OffRouteChoice, now: Long, onChoose: (Int) -> Unit) {
     val fasterIdx = if (choice.fresh.durationMillis < choice.back.durationMillis) 1 else 0
     GlassPanel(Modifier.fillMaxWidth(), padding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (choice.test) "Test : vous avez quitté l'itinéraire" else "Vous avez quitté l'itinéraire",
-                color = NavColors.Amber, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            OffRouteButton(1, "Revenir à l'itinéraire", choice.back, NavColors.Electric, fasterIdx == 0) { onChoose(0) }
-            OffRouteButton(2, "Nouvel itinéraire", choice.fresh, NavColors.Orange, fasterIdx == 1) { onChoose(1) }
-            Text("Sans choix, le plus rapide est pris dans $left s.", color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
+            Text(when {
+                choice.reorient -> "Vous suivez un autre chemin ?"
+                choice.test -> "Test : vous avez quitté l'itinéraire"
+                else -> "Vous avez quitté l'itinéraire"
+            }, color = NavColors.Amber, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            OffRouteButton(1, if (choice.reorient) "Revenir à l'itinéraire prévu" else "Revenir à l'itinéraire", choice.back, NavColors.Electric, fasterIdx == 0) { onChoose(0) }
+            OffRouteButton(2, if (choice.reorient) "Continuer dans ma direction" else "Nouvel itinéraire", choice.fresh, NavColors.Orange, fasterIdx == 1) { onChoose(1) }
+            Text(if (choice.reorient) "Sans choix, je continue dans votre direction dans $left s." else "Sans choix, le plus rapide est pris dans $left s.",
+                color = NavColors.TextDim, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

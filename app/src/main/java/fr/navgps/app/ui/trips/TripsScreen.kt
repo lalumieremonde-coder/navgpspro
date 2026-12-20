@@ -51,7 +51,7 @@ import java.util.Locale
 
 /** Journal des trajets : liste, totaux, export Excel / CSV (trajets + historique des destinations), import. */
 @Composable
-fun TripsScreen(onBack: () -> Unit) {
+fun TripsScreen(onBack: () -> Unit, onOpenMap: () -> Unit = onBack) {
     val context = LocalContext.current
     val app = context.applicationContext as NavGpsApp
     val trips by app.tripLog.trips.collectAsState()
@@ -153,7 +153,13 @@ fun TripsScreen(onBack: () -> Unit) {
             if (trips.isEmpty()) item {
                 Text("Aucun trajet pour l'instant.", color = NavColors.TextDim, modifier = Modifier.padding(8.dp))
             }
-            items(trips, key = { it.startedAt }) { t -> TripRow(t, day, hour) { app.tripLog.remove(t) } }
+            items(trips, key = { it.startedAt }) { t ->
+                val title = "${t.from} → ${t.to}"
+                TripRow(t, day, hour, hasTrack = remember(t.startedAt) { app.tripTracks.exists(t.startedAt) },
+                    onShow = { app.trackRequest.value = Triple("voir", t.startedAt, title); onOpenMap() },
+                    onReplay = { app.trackRequest.value = Triple("rejouer", t.startedAt, title); onOpenMap() },
+                ) { app.tripLog.remove(t); app.tripTracks.delete(t.startedAt) }
+            }
             item { androidx.compose.foundation.layout.Spacer(Modifier.padding(12.dp)) }
         }
     }
@@ -162,13 +168,14 @@ fun TripsScreen(onBack: () -> Unit) {
         containerColor = NavColors.Night,
         title = { Text("Effacer tout le journal ?") },
         text = { Text("Les ${trips.size} trajets seront supprimés du téléphone. Pensez à les exporter avant si vous voulez les garder.") },
-        confirmButton = { TextButton(onClick = { app.tripLog.clear(); confirmClear = false }) { Text("Effacer", color = NavColors.Danger) } },
+        confirmButton = { TextButton(onClick = { app.tripLog.clear(); app.tripTracks.clear(); confirmClear = false }) { Text("Effacer", color = NavColors.Danger) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Annuler") } },
     )
 }
 
 @Composable
-private fun TripRow(t: TripRecord, day: SimpleDateFormat, hour: SimpleDateFormat, onDelete: () -> Unit) {
+private fun TripRow(t: TripRecord, day: SimpleDateFormat, hour: SimpleDateFormat, hasTrack: Boolean = false,
+                    onShow: () -> Unit = {}, onReplay: () -> Unit = {}, onDelete: () -> Unit) {
     GlassPanel(Modifier.fillMaxWidth(), padding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -177,6 +184,11 @@ private fun TripRow(t: TripRecord, day: SimpleDateFormat, hour: SimpleDateFormat
                 Text("${t.from} → ${t.to}", color = NavColors.Text, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 Text("${Format.distanceShort(t.distanceMeters)} · ${Format.durationShort(t.durationMs)} · ${"%.0f".format(Locale.FRANCE, t.avgKmh)} km/h de moyenne · max ${t.maxKmh} km/h" +
                     if (!t.arrived) " · interrompu" else "", color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                // Trajet GPS enregistré (depuis 1.10) : le voir sur la carte ou le rejouer en simulation
+                if (hasTrack) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    OutlinedButton(onClick = onShow) { Text("Voir sur la carte") }
+                    OutlinedButton(onClick = onReplay) { Text("Rejouer", color = NavColors.Orange) }
+                }
             }
             IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Supprimer", tint = NavColors.TextDim) }
         }

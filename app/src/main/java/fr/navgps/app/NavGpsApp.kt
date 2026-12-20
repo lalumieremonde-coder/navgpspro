@@ -48,6 +48,9 @@ class NavGpsApp : Application() {
     val location by lazy { LocationProvider(this) }
     val places by lazy { fr.navgps.app.data.PlacesStore(this) }
     val tripLog by lazy { fr.navgps.app.data.TripLog(this) }
+    /** Demande venant de « Mes trajets » pour la carte : ("voir" ou "rejouer", heure de départ, titre). */
+    val trackRequest = kotlinx.coroutines.flow.MutableStateFlow<Triple<String, Long, String>?>(null)
+    val tripTracks by lazy { fr.navgps.app.data.TripTracks(java.io.File(filesDir, "traces")) }
     val fuelPrices by lazy { fr.navgps.app.data.FuelPrices(this, http) }
     val coverage by lazy { fr.navgps.app.data.RegionCoverage(this, regions) }
 

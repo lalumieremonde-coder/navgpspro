@@ -224,6 +224,7 @@ class MapController(
         s.addSource(GeoJsonSource(S_SIGNALS))
         s.addImage(IMG_SIGNAL, signalBitmap())
         s.addSource(GeoJsonSource(S_WORKS))
+        s.addSource(GeoJsonSource(S_TRACK))
         s.addImage(IMG_WORKS, RoadworksIcon.bitmap((30 * context.resources.displayMetrics.density).toInt()))
 
         val below = if (s.getLayer("label-first") != null) "label-first" else null
@@ -255,6 +256,12 @@ class MapController(
         addBelow(LineLayer(L_ROUTE_CORE, S_ROUTE).withProperties(
             PF.lineColor(if (d) "#E0FBFF" else "#8AB4F8"), PF.lineWidth(w(1.6f)), PF.lineOpacity(0.85f),
             PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND)))
+
+        // Trajet GPS réellement parcouru (Mes trajets) : orange, par-dessus l'itinéraire prévu
+        addBelow(LineLayer(L_TRACK_CASE, S_TRACK).withProperties(
+            PF.lineColor("#7A3200"), PF.lineWidth(w(8f)), PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND)))
+        addBelow(LineLayer(L_TRACK, S_TRACK).withProperties(
+            PF.lineColor("#FF8A1F"), PF.lineWidth(w(5f)), PF.lineCap(Property.LINE_CAP_ROUND), PF.lineJoin(Property.LINE_JOIN_ROUND)))
 
         // Étiquettes de durée sur chaque itinéraire (« 1 h 05 », « +6 min »)
         s.addLayer(SymbolLayer(L_ALT_LABEL, S_LABELS).withProperties(
@@ -455,6 +462,8 @@ class MapController(
     }
 
     fun showRoute(points: List<LatLon>?) = setLine(S_ROUTE, points)
+    /** Trajet réellement parcouru (null = rien). */
+    fun showTrack(points: List<LatLon>?) = setLine(S_TRACK, points)
     fun showAlternative(points: List<LatLon>?) = setLine(S_ALT, points)
 
     /** Un itinéraire à dessiner : ses points, son numéro d'option (-1 : pas sélectionnable). */
@@ -563,6 +572,9 @@ class MapController(
         private const val L_SIGNALS = "navgps-signals"
         private const val IMG_SIGNAL = "navgps-feu"
         private const val S_WORKS = "navgps-travaux"
+        private const val S_TRACK = "navgps-trace"
+        private const val L_TRACK = "navgps-trace"
+        private const val L_TRACK_CASE = "navgps-trace-case"
         private const val L_WORKS = "navgps-travaux"
         private const val IMG_WORKS = "navgps-travaux"
         private const val L_STOPS = "navgps-stops"

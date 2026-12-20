@@ -164,6 +164,10 @@ data class MapUiState(
     /** Travaux (TomTom, trafic activé) autour de l'itinéraire [roadworksRoute]. */
     val roadworks: List<fr.navgps.app.routing.Roadwork> = emptyList(),
     val roadworksRoute: Route? = null,
+    /** Trajet passé rejoué en simulation (positions GPS enregistrées, avec guidage et recalculs). */
+    val replaying: Boolean = false,
+    /** Trajet passé affiché sur la carte (Mes trajets › Voir sur la carte). */
+    val trackView: TrackView? = null,
 ) {
     /** Météo de l'itinéraire affiché (null si elle concerne un autre itinéraire). */
     val weather: fr.navgps.app.routing.RouteWeather? get() = routeWeather?.takeIf { weatherRoute === route }
@@ -176,8 +180,18 @@ const val ROUTE_TIMEOUT_MS = 60_000L
 
 const val MISSING_PREFIX = "Cartes à télécharger pour ce trajet : "
 
+/** Trajet passé affiché : itinéraire prévu (bleu) et trajet réel (orange). */
+data class TrackView(
+    val startedAt: Long, val title: String, val planned: List<LatLon>, val real: List<LatLon>,
+    val plannedMeters: Double?, val realMeters: Double, val durationMs: Long, val reroutes: Int, val canReplay: Boolean,
+    /** Écart maximal entre le trajet réel et l'itinéraire prévu (m), si l'itinéraire est connu. */
+    val maxGapMeters: Double?,
+)
+
 /** Erreur de route : 1 = revenir à l'itinéraire, 2 = nouvel itinéraire. */
-data class OffRouteChoice(val back: Route, val fresh: Route, val shownAt: Long, val test: Boolean = false) {
+data class OffRouteChoice(val back: Route, val fresh: Route, val shownAt: Long, val test: Boolean = false,
+                          /** Réorientation : le conducteur insiste sur un autre chemin ; 2 = continuer dans sa direction (choix par défaut). */
+                          val reorient: Boolean = false) {
     companion object { const val AUTO_MS = 20_000L }
 }
 
@@ -352,6 +366,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onFix(fix: Fix, fromSimulation: Boolean) {
         if (!fromSimulation) { lastRealFix = fix; lastFixReceivedAt = android.os.SystemClock.elapsedRealtime() }
+        else if (replayTrack != null) lastReplayFix = fix
+        // Enregistrement du trajet réel (guidage réel seulement)
+        if (!fromSimulation && recording && _state.value.screen == Screen.NAVIGATION && !_state.value.simulating) {
+            val tp = fr.navgps.app.data.TrackPoint(fix.position.lat, fix.position.lon, fix.timeMillis, fix.speedMps ?: 0f, fix.bearing ?: -1f)
+            if (fr.navgps.app.data.TripTracks.keep(trackBuf.lastOrNull(), tp) && trackBuf.size < 40_000) trackBuf += tp
+        }
         if (_state.value.simulating && !fromSimulation) return
         val eng = engine
         eng?.let { applyEngineSettings(it) }
@@ -396,7 +416,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun beep() { runCatching { tone?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 400) } }
 
     private fun handleEvent(ev: NavEvent) {
-        if (ev is NavEvent.RerouteNeeded && (_state.value.simulating || _state.value.offRoute != null)) return
+        if (ev is NavEvent.RerouteNeeded && ((_state.value.simulating && !_state.value.replaying) || _state.value.offRoute != null)) return
         when (ev) {
             is NavEvent.Speak -> g.voice.speak(ev.text, ev.urgent, ev.maxAgeMs, refresh = ev.refresh)
             is NavEvent.Beep -> beep()
@@ -426,15 +446,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      */
     /** Heures des derniers recalculs (pour ne pas répéter la même phrase en boucle). */
     private val rerouteTimes = ArrayDeque<Long>()
+    /** Jusqu'à cet instant, les recalculs suivent la direction choisie par le conducteur (réorientation confirmée). */
+    private var followMyWayUntil = 0L
     private var lastReroutePhraseAt = 0L
 
     /** Cap de la dernière vraie position, si l'on roule (pour recalculer dans le sens de la marche). */
-    private fun currentHeading(): Double? = lastRealFix?.takeIf { (it.speedMps ?: 0f) > 2.5f }?.bearing?.toDouble()
+    private fun currentHeading(): Double? = (if (_state.value.replaying) lastReplayFix else lastRealFix)?.takeIf { (it.speedMps ?: 0f) > 2.5f }?.bearing?.toDouble()
 
     private fun reroute(from: LatLon, test: Boolean = false, heading: Double? = null) {
         val dest = _state.value.selected?.location ?: return
         val s0 = _state.value
-        if (s0.rerouting || s0.offRoute != null || (s0.simulating && !test)) return
+        if (s0.rerouting || s0.offRoute != null || (s0.simulating && !test && !s0.replaying)) return
         val eng = engine ?: return
         val mode = s0.mode
         _state.update { it.copy(rerouting = true) }
@@ -444,9 +466,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis()
             while (rerouteTimes.isNotEmpty() && now - rerouteTimes.first() > 120_000) rerouteTimes.removeFirst()
             rerouteTimes.addLast(now)
-            // Plusieurs recalculs de suite : le conducteur suit sa propre route ; on ne propose plus d'y revenir
-            val insisting = rerouteTimes.size >= 3
-            val (back, fresh) = withContext(Dispatchers.Default) { offRouteOptions(from, dest, orig, along, mode, heading, withBack = !insisting) }
+            if (recording) trackReroutes += now
+            // Le conducteur a choisi « continuer dans ma direction » il y a peu : on suit sa route, sans redemander
+            val followMine = now < followMyWayUntil && heading != null
+            // Deuxième recalcul en 2 minutes : il suit sans doute un autre chemin → on lui demande de confirmer,
+            // avec un itinéraire qui continue vraiment dans sa direction (même plus long)
+            val reorient = !followMine && !test && rerouteTimes.size >= 2 && heading != null && mode == TravelMode.CAR
+            val (back, fresh) = withContext(Dispatchers.Default) {
+                offRouteOptions(from, dest, orig, along, mode, heading, withBack = !followMine, onward = followMine || reorient)
+            }
             g.voice.note("Recalcul n°${rerouteTimes.size} en 2 min, position %.5f,%.5f, cap %s : retour %s, nouvel itinéraire %s".format(java.util.Locale.ROOT,
                 from.lat, from.lon, heading?.toInt()?.toString() ?: "inconnu",
                 back?.let { Format.distanceShort(it.distanceMeters) } ?: "aucun", fresh?.let { Format.distanceShort(it.distanceMeters) } ?: "aucun"))
@@ -458,6 +486,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 kotlin.math.abs(back.durationMillis - fresh.durationMillis) < 45_000 && kotlin.math.abs(back.distanceMeters - fresh.distanceMeters) < 300
             when {
                 back == null && fresh == null -> _state.update { it.copy(rerouting = false) }
+                reorient && back != null && fresh != null -> {
+                    val choice = OffRouteChoice(back, fresh, System.currentTimeMillis(), reorient = true)
+                    backOnRouteFixes = 0
+                    _state.update { it.copy(rerouting = false, offRoute = choice) }
+                    g.voice.speak("Vous semblez suivre un autre chemin. Option 1, revenir à l'itinéraire prévu : ${Format.durationSpoken(back.durationMillis)}. " +
+                        "Option 2, continuer dans votre direction : ${Format.durationSpoken(fresh.durationMillis)}. Sans réponse, je continue dans votre direction.",
+                        urgent = true, maxAgeMs = 20_000)
+                    offRouteJob?.cancel()
+                    offRouteJob = viewModelScope.launch {
+                        while (true) {
+                            delay(1000)
+                            val c = _state.value.offRoute ?: break
+                            if (c !== choice) break
+                            if (System.currentTimeMillis() - c.shownAt >= OffRouteChoice.AUTO_MS) { chooseOffRoute(1, auto = true); break }
+                        }
+                    }
+                }
                 back == null || fresh == null || (similar && !test) -> {
                     // Une seule solution raisonnable : on l'applique, comme avant
                     // Toujours dit à voix haute : le conducteur ne regarde pas l'écran
@@ -500,7 +545,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * refusé par le guidage : recalcul en boucle, Gérald 1.9.2).
      */
     private fun offRouteOptions(from: LatLon, dest: LatLon, orig: Route, along: Double, mode: TravelMode,
-                                heading: Double? = null, withBack: Boolean = true): Pair<Route?, Route?> {
+                                heading: Double? = null, withBack: Boolean = true, onward: Boolean = false): Pair<Route?, Route?> {
         val h = heading?.takeIf { mode == TravelMode.CAR }
         val main = settings.value.mainRoads
         val ahead = if (mode == TravelMode.CAR) 400.0 else 100.0
@@ -513,8 +558,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 else g.router.routeWithStops(from, dest, listOf(fr.navgps.app.routing.Waypoint("", rejoin, cityOnly = false, announce = false)) + rest, mode, main, h)
             }.getOrNull() as? RouteResult.Success)?.route
         } else null
-        fun freshWith(hh: Double?) = (runCatching { if (rest.isEmpty()) g.router.route(from, dest, mode, orig.regionId, main, hh) else g.router.routeWithStops(from, dest, rest, mode, main, hh) }
-            .getOrNull() as? RouteResult.Success)?.route
+        fun freshWith(hh: Double?) = (runCatching {
+            if (rest.isEmpty()) { if (onward && hh != null) g.router.routeOnward(from, hh, dest, mode, main) else g.router.route(from, dest, mode, orig.regionId, main, hh) }
+            else g.router.routeWithStops(from, dest, rest, mode, main, hh)
+        }.getOrNull() as? RouteResult.Success)?.route
         // Aucune route dans ce sens près de la position (cap imprécis) : calcul sans cap
         val fresh = freshWith(h) ?: if (h != null) freshWith(null) else null
         return back?.takeIf { it.points.size >= 2 } to fresh?.takeIf { it.points.size >= 2 }
@@ -534,17 +581,22 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val chosen = if (i == 0) c.back else c.fresh
         _state.update { it.copy(offRoute = null) }
         g.voice.speak(when {
+            c.reorient && i == 1 -> if (auto) "Je continue dans votre direction." else "D'accord, on continue dans votre direction."
+            c.reorient -> "Retour à l'itinéraire prévu."
             auto && i == 0 -> "Choix automatique : retour à l'itinéraire."
             auto -> "Choix automatique : nouvel itinéraire."
             i == 0 -> "Retour à l'itinéraire."
             else -> "Nouvel itinéraire."
         }, urgent = true)
+        // Direction du conducteur confirmée : les recalculs suivants (10 min) gardent sa direction, sans redemander
+        if (c.reorient) followMyWayUntil = if (i == 1) System.currentTimeMillis() + 10 * 60_000L else 0L
+        if (c.reorient && i == 0) rerouteTimes.clear()
         // Recalcul depuis la position actuelle (quelques secondes ont pu passer), sinon la solution déjà calculée
         val from = _state.value.location
         val dest = _state.value.selected?.location
         viewModelScope.launch {
             val fresh = if (from != null && dest != null && !c.test && System.currentTimeMillis() - c.shownAt > 3_000) withContext(Dispatchers.Default) {
-                val (b, f) = offRouteOptions(from, dest, eng.route, eng.alongMeters, _state.value.mode, currentHeading())
+                val (b, f) = offRouteOptions(from, dest, eng.route, eng.alongMeters, _state.value.mode, currentHeading(), onward = c.reorient)
                 if (i == 0) b else f
             } else null
             if (engine === eng && _state.value.screen == Screen.NAVIGATION) applyRoute(eng, fresh ?: chosen)
@@ -1323,14 +1375,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         simJob?.cancel(); simJob = null
         engine = NavigationEngine(route, phrases).also {
-            it.simulated = simulate
+            // Trajet rejoué : vraies positions GPS, donc détection des erreurs de route et recalculs comme en vrai
+            it.simulated = simulate && replayTrack == null
             it.destinationName = destinationSpoken(_state.value.selected)
             applyEngineSettings(it)
             it.cameras = _state.value.routeInfos[route.mode]?.cameras.orEmpty()
         }
         trip = TripTracker(simulate)
+        if (!simulate) { trackBuf.clear(); trackReroutes.clear(); plannedAtStart = route; recording = true } else recording = false
         weatherAnnounced.clear(); weatherKindAt.clear(); roadworksAnnounced.clear(); weatherChecked = false
-        rerouteTimes.clear(); lastReroutePhraseAt = 0L
+        rerouteTimes.clear(); lastReroutePhraseAt = 0L; followMyWayUntil = 0L
         // Trajet guidé à vélo : enregistré pour l'analyse de performance (Mes sorties à vélo)
         if (!simulate && route.mode == TravelMode.BIKE && settings.value.autoRecordBike && fr.navgps.app.ride.RideRecorderService.live.value == null) {
             runCatching { fr.navgps.app.ride.RideRecorderService.start(getApplication(), settings.value.bikeSetup, "Vers ${_state.value.selected?.name.orEmpty()}") }
@@ -1341,7 +1395,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             tripSummary = null, offRoute = null, rerouting = false,
             sim = it.sim.copy(paused = false, along = 0.0, avgSpeedMps = avg, factor = settings.value.simFactor.coerceIn(1f, 20f)), navStartMs = System.currentTimeMillis()) }
         if (!simulate) startGpsWatch()
-        if (simulate) startSimulation()
+        if (simulate) { if (replayTrack != null) startReplay() else startSimulation() }
         else if (route.mode == TravelMode.CAR && settings.value.tomtomKey.isNotBlank()) {
             // État de la circulation au départ, puis toutes les 5 minutes tant que le trafic est affiché
             // (trafic désactivé : checkTraffic n'envoie rien, la boucle attend sans rien envoyer)
@@ -1587,6 +1641,87 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         return if (on) "Météo sur le trajet activée" else "Météo coupée : plus aucune connexion pour la météo"
     }
 
+    // ---------------- Trajets enregistrés : carte et rejouer ----------------
+    private val trackBuf = ArrayList<fr.navgps.app.data.TrackPoint>()
+    private val trackReroutes = ArrayList<Long>()
+    private var plannedAtStart: Route? = null
+    private var recording = false
+    private var replayTrack: fr.navgps.app.data.TripTrack? = null
+    private var replayJob: Job? = null
+    @Volatile private var lastReplayFix: Fix? = null
+
+    /** Mes trajets › Voir sur la carte : itinéraire prévu en bleu, trajet réel en orange. Renvoie un message d'erreur ou null. */
+    fun showTrack(startedAt: Long, title: String, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            // Lecture et comparaison hors du fil principal (jusqu'à 40 000 points)
+            val tv = withContext(Dispatchers.Default) {
+                val tr = g.tripTracks.load(startedAt) ?: return@withContext null
+                val real = tr.line
+                val step = (real.size / 2000).coerceAtLeast(1)
+                val gap = tr.planned?.let { r -> real.filterIndexed { i, _ -> i % step == 0 }
+                    .maxOfOrNull { p -> Geo.project(p, r.points, r.cumulative)?.offsetMeters ?: 0.0 } }
+                TrackView(startedAt, title, tr.planned?.points.orEmpty(), real,
+                    tr.planned?.distanceMeters, Geo.cumulative(real).lastOrNull() ?: 0.0,
+                    (tr.points.last().t - tr.points.first().t).coerceAtLeast(0), tr.reroutes.size, tr.planned != null, gap)
+            }
+            if (tv == null) onError("Le trajet GPS de ce déplacement n'a pas été enregistré (trajets faits avant la version 1.10).")
+            else _state.update { it.copy(screen = Screen.BROWSE, trackView = tv) }
+        }
+    }
+
+    fun closeTrack() = _state.update { it.copy(trackView = null) }
+
+    /**
+     * Rejoue un trajet enregistré : les positions GPS réelles sont envoyées au guidage, sur l'itinéraire prévu,
+     * comme pendant le vrai trajet (annonces, erreurs de route, recalculs, réorientation), accélérées de 1 à 20 fois.
+     */
+    fun replayTrack(startedAt: Long, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            val tr = withContext(Dispatchers.IO) { g.tripTracks.load(startedAt) }
+            val err = when {
+                tr == null -> "Trajet GPS introuvable."
+                tr.planned == null -> "L'itinéraire prévu de ce trajet n'a pas été gardé : impossible de le rejouer."
+                tr.points.size < 2 -> "Trajet trop court pour être rejoué."
+                else -> null
+            }
+            if (err != null || tr == null) onError(err ?: "Trajet GPS introuvable.") else replayLoaded(tr)
+        }
+    }
+
+    private fun replayLoaded(tr: fr.navgps.app.data.TripTrack) {
+        val planned = tr.planned ?: return
+        if (_state.value.screen == Screen.NAVIGATION) stopNavigation()
+        replayTrack = tr
+        val dest = tr.destination ?: planned.points.last()
+        _state.update { it.copy(trackView = null, selected = Place(tr.destinationName.ifBlank { "Destination" }, "Trajet rejoué", PlaceKind.ADDRESS, null, dest),
+            routes = mapOf(planned.mode to planned), mode = planned.mode, carOptions = emptyList(), optionInfos = emptyList(), routeInfos = emptyMap(),
+            stops = emptyList(), stopExtras = emptyMap(), stopsAsked = true, parking = null, finalDestination = null, parkingAsked = true,
+            origin = null, replaying = true) }
+        startNavigation(simulate = true)
+    }
+
+    private fun startReplay() {
+        val tr = replayTrack ?: return
+        val eng = engine ?: return
+        replayJob?.cancel()
+        replayJob = viewModelScope.launch {
+            val pts = tr.points
+            var i = 0
+            while (isActive && i < pts.size) {
+                if (engine !== eng || !_state.value.simulating) break
+                val sim = _state.value.sim
+                if (sim.paused) { delay(200); continue }
+                val p = pts[i]
+                val fix = Fix(LatLon(p.lat, p.lon), p.b.takeIf { it >= 0f }, p.v, 5f, p.t)
+                onFix(fix, fromSimulation = true)
+                _state.update { it.copy(sim = it.sim.copy(along = engine?.alongMeters ?: it.sim.along)) }
+                val next = pts.getOrNull(i + 1) ?: break
+                delay(((next.t - p.t) / sim.factor.coerceIn(1f, 20f)).toLong().coerceIn(20L, 3_000L))
+                i++
+            }
+        }
+    }
+
     /** « Vous avez parcouru 12,4 kilomètres en 18 minutes. » */
     private fun travelledPhrase(t: TripSummary) =
         "Vous avez parcouru ${Format.distanceSpoken(t.distanceMeters)} en ${Format.durationSpoken(t.durationMs.coerceAtLeast(60_000))}."
@@ -1604,6 +1739,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             distanceMeters = t.distanceMeters, durationMs = t.durationMs, movingMs = t.movingMs, maxKmh = t.maxKmh,
             mode = st.mode.name, arrived = t.arrived, toLat = dest?.location?.lat, toLon = dest?.location?.lon)
         viewModelScope.launch(Dispatchers.IO) { runCatching { g.tripLog.add(rec) } }
+        // Trajet GPS réel, avec l'itinéraire prévu au départ (Mes trajets : carte, comparaison, rejouer)
+        val pts = trackBuf.toList(); val rr = trackReroutes.toList(); val planned = plannedAtStart
+        if (pts.size >= 2) viewModelScope.launch(Dispatchers.IO) {
+            runCatching { g.tripTracks.save(fr.navgps.app.data.TripTrack(startedAt = st.navStartMs, destination = dest?.location,
+                destinationName = dest?.name ?: t.destination, planned = planned, points = pts, reroutes = rr)) }
+        }
     }
 
     fun stopNavigation() {
@@ -1614,6 +1755,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         sum?.let { logTrip(it) }
         val wasSim = _state.value.simulating
         simJob?.cancel(); simJob = null
+        replayJob?.cancel(); replayJob = null
+        replayTrack = null; recording = false
+        if (_state.value.replaying) _state.update { it.copy(replaying = false) }
         offRouteJob?.cancel(); offRouteJob = null
         trafficLoop?.cancel(); trafficLoop = null
         gpsWatch?.cancel(); gpsWatch = null
@@ -1671,6 +1815,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun simSeek(deltaMeters: Double) = simJump(_state.value.sim.along + deltaMeters)
 
     fun simRestart() {
+        replayTrack?.let { replayLoaded(it); return }
         g.voice.stop()
         _state.update { it.copy(arrived = false) }
         simJump(0.0)
@@ -1684,6 +1829,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun simJump(along: Double) {
+        if (replayTrack != null) return // trajet rejoué : les positions enregistrées se suivent
         val r = engine?.route ?: return
         val d = along.coerceIn(0.0, r.cumulative.last())
         engine?.seekTo(d)

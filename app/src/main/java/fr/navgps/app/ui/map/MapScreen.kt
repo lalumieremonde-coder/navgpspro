@@ -190,9 +190,16 @@ fun MapScreen(
             val routeLine = when (state.screen) {
                 Screen.NAVIGATION -> state.nav?.remainingLine ?: state.route?.points
                 Screen.ROUTE_PREVIEW -> state.route?.points
+                Screen.BROWSE -> state.trackView?.planned?.takeIf { it.size >= 2 }
                 else -> null
             }
             LaunchedEffect(c, routeLine) { c.showRoute(routeLine) }
+            // Trajet GPS réel enregistré (orange) comparé à l'itinéraire prévu (bleu)
+            val track = state.trackView.takeIf { state.screen == Screen.BROWSE }
+            LaunchedEffect(c, track) {
+                c.showTrack(track?.real)
+                if (track != null && track.real.size >= 2) c.overview(track.real, sheetPx + 60, listOfNotNull(track.planned.takeIf { it.size >= 2 }))
+            }
             // Feux tricolores de l'itinéraire (aperçu et navigation)
             val signalRoute = if (state.screen == Screen.NAVIGATION || state.screen == Screen.ROUTE_PREVIEW) state.route else null
             LaunchedEffect(c, signalRoute, darkMap, regions) {
@@ -244,6 +251,15 @@ fun MapScreen(
 
         val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as fr.navgps.app.NavGpsApp
         var ageNotice by remember { mutableStateOf(app.mapUpdates.shouldShowAgeNotice()) }
+        // Demandes venant de « Mes trajets » : voir ou rejouer un trajet enregistré
+        val trackReq by app.trackRequest.collectAsState()
+        LaunchedEffect(trackReq) {
+            val r = trackReq ?: return@LaunchedEffect
+            app.trackRequest.value = null
+            val toast: (String) -> Unit = { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+            if (r.first == "rejouer") vm.replayTrack(r.second, toast) else vm.showTrack(r.second, r.third, toast)
+        }
+        BackHandler(enabled = state.screen == Screen.BROWSE && state.trackView != null) { vm.closeTrack() }
         // --- Surcouches ---
         Column(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
@@ -464,6 +480,11 @@ fun MapScreen(
                         elapsedMs = if (state.simulating) state.sim.elapsedMs else (now - state.navStartMs).coerceAtLeast(0),
                         onStop = vm::stopNavigation,
                     )
+                }
+                Screen.BROWSE -> state.trackView?.let { tv ->
+                    TrackViewCard(tv, onReplay = {
+                        vm.replayTrack(tv.startedAt) { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+                    }, onClose = vm::closeTrack)
                 }
                 else -> Unit
             }

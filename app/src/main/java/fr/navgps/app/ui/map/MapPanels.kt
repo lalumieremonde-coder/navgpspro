@@ -898,3 +898,41 @@ private fun OnlineSearchCard(nothingOffline: Boolean, searching: Boolean, messag
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (it.startsWith("Résultats")) NavColors.Cyan else NavColors.TextDim) }
     }
 }
+
+/** Trajet GPS enregistré affiché sur la carte : comparaison avec l'itinéraire prévu, et bouton pour le rejouer. */
+@Composable
+fun TrackViewCard(tv: TrackView, onReplay: () -> Unit, onClose: () -> Unit) {
+    GlassPanel(Modifier.fillMaxWidth(), padding = 18.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(tv.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH'h'mm", java.util.Locale.FRANCE).format(java.util.Date(tv.startedAt)),
+                        color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                }
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fermer", tint = NavColors.TextDim) }
+            }
+            val min = (tv.durationMs / 60_000L)
+            val dur = if (min >= 60) "${min / 60} h ${"%02d".format(min % 60)}" else "$min min"
+            Text("Parcouru : ${Format.distanceShort(tv.realMeters)} en $dur" +
+                (tv.plannedMeters?.let { " · prévu ${Format.distanceShort(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge)
+            val extra = listOfNotNull(
+                if (tv.reroutes > 0) "${tv.reroutes} recalcul${if (tv.reroutes > 1) "s" else ""}" else "aucun recalcul",
+                tv.maxGapMeters?.let { "écart maximal ${Format.distanceShort(it)}" },
+            ).joinToString(" · ")
+            Text(extra, color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(width = 22.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF4C8DF6)))
+                Spacer(Modifier.width(6.dp))
+                Text("prévu", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(16.dp))
+                Box(Modifier.size(width = 22.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFFF8A1F)))
+                Spacer(Modifier.width(6.dp))
+                Text("réel", style = MaterialTheme.typography.labelLarge)
+            }
+            if (tv.canReplay) GradientButton("Rejouer ce trajet", Icons.Filled.PlayArrow, onClick = onReplay, modifier = Modifier.fillMaxWidth())
+            else Text("L'itinéraire prévu n'a pas été gardé : ce trajet ne peut pas être rejoué.", color = NavColors.TextDim,
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

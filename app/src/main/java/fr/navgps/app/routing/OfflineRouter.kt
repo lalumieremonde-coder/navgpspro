@@ -186,6 +186,34 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
             .fold({ RouteResult.Success(it) }, { RouteResult.Failure(friendly(it)) })
     }
 
+    /**
+     * Réorientation : itinéraire qui CONTINUE dans le sens de la marche. Départ calé dans le sens du [heading],
+     * et la route parcourue juste derrière la voiture (40 m à 1,5 km en arrière) interdite, pour qu'il ne propose
+     * pas de faire demi-tour pour revenir à l'ancien itinéraire, même si c'est plus long.
+     */
+    fun routeOnward(from: LatLon, heading: Double, to: LatLon, mode: TravelMode, mainRoads: Boolean = false): RouteResult {
+        lastMultiError = null
+        if (engines.isEmpty()) return RouteResult.Failure(NO_TILES)
+        if (needsSeveralMaps(from, to)) return route(from, to, mode, mainRoads = mainRoads, heading = heading)
+        val ds = datasetAt(from) ?: return RouteResult.Failure(NO_TILES)
+        val behind = behindPolygon(from, heading)
+        return runCatching { compute(ds, listOf(VLocation(from, heading = heading), VLocation(to)), mode, mainRoads, 0, false, listOf(behind)).first().route }
+            .recoverCatching { compute(ds, listOf(VLocation(from, heading = heading), VLocation(to)), mode, mainRoads, 0, false).first().route }
+            .fold({ RouteResult.Success(it) }, { RouteResult.Failure(friendly(it)) })
+    }
+
+    /** Rectangle de 120 m de large derrière la voiture, de 40 m à 1,5 km en arrière (anneau fermé). */
+    internal fun behindPolygon(p: LatLon, heading: Double, near: Double = 40.0, far: Double = 1_500.0, half: Double = 60.0): List<LatLon> {
+        val back = Math.toRadians(heading + 180)
+        val side = Math.toRadians(heading + 90)
+        val mLat = 111_320.0; val mLon = 111_320.0 * Math.cos(Math.toRadians(p.lat))
+        fun at(along: Double, across: Double) = LatLon(
+            p.lat + (along * Math.cos(back) + across * Math.cos(side)) / mLat,
+            p.lon + (along * Math.sin(back) + across * Math.sin(side)) / mLon)
+        val ring = listOf(at(near, -half), at(far, -half), at(far, half), at(near, half))
+        return ring + ring.first()
+    }
+
     /** Passage par des points (retour vers l'itinéraire, étapes). */
     fun routeVia(points: List<LatLon>, mode: TravelMode, preferredRegion: String? = null, mainRoads: Boolean = false,
                  announceVia: Boolean = false, heading: Double? = null): RouteResult {

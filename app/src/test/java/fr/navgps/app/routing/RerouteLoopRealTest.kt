@@ -65,4 +65,31 @@ class RerouteLoopRealTest {
         val b = Geo.bearing(last.points.first(), Geo.pointAt(last.points, last.cumulative, 60.0))
         assertTrue("départ à $b°", kotlin.math.abs(Geo.angleDiff(b, 315.0)) < 90)
     }
+
+    /** 1.10 réorientation : « continuer dans ma direction » ne doit pas renvoyer par la route que l'on vient de parcourir. */
+    @Test fun onwardRouteDoesNotTurnBack() {
+        val router = router(); assumeTrue(router != null)
+        val path = (router!!.route(start, albi, TravelMode.CAR, mainRoads = true) as RouteResult.Success).route
+        val here = Geo.pointAt(path.points, path.cumulative, 2_000.0)
+        val heading = Geo.bearing(here, Geo.pointAt(path.points, path.cumulative, 2_030.0))
+        val behind = Geo.pointAt(path.points, path.cumulative, 1_000.0)
+        val onward = (router.routeOnward(here, heading, dest, TravelMode.CAR, mainRoads = true) as RouteResult.Success).route
+        val normal = (router.route(here, dest, TravelMode.CAR, mainRoads = true, heading = heading) as RouteResult.Success).route
+        fun passesBehind(r: Route) = r.points.any { Geo.distance(it, behind) < 40 }
+        println("normal %.1f km (repasse derrière : %s), dans ma direction %.1f km (repasse : %s)".format(
+            normal.distanceMeters / 1000, passesBehind(normal), onward.distanceMeters / 1000, passesBehind(onward)))
+        assertTrue("l'itinéraire « dans ma direction » repasse par la route parcourue", !passesBehind(onward))
+        val b = Geo.bearing(onward.points.first(), Geo.pointAt(onward.points, onward.cumulative, 60.0))
+        assertTrue("départ à $b°", kotlin.math.abs(Geo.angleDiff(b, heading)) < 90)
+    }
+
+    @Test fun behindPolygonIsBehind() {
+        val p = LatLon(43.9, 2.2)
+        val ring = OfflineRouter { error("pas de moteur") }.behindPolygon(p, 0.0)
+        assertTrue(ring.size == 5 && ring.first() == ring.last())
+        // cap nord : le rectangle est au sud
+        assertTrue(ring.dropLast(1).all { it.lat < p.lat })
+        val far = ring.maxOf { Geo.distance(it, p) }
+        assertTrue("$far", far in 1_400.0..1_600.0)
+    }
 }

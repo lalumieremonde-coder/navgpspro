@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenTrips = { nav.navigate("trips") }) }
-                        composable("trips") { fr.navgps.app.ui.trips.TripsScreen(onBack = { nav.popBackStack() }) }
+                        composable("trips") { fr.navgps.app.ui.trips.TripsScreen(onBack = { nav.popBackStack() }, onOpenMap = { nav.popBackStack("map", inclusive = false) }) }
                         composable("regions") { RegionsScreen(onBack = { nav.popBackStack() }) }
                         composable("rides") { fr.navgps.app.ui.rides.RidesScreen(onBack = { nav.popBackStack() }, onOpen = { id -> nav.navigate("ride/$id") }) }
                         composable("ride/{id}") { e -> fr.navgps.app.ui.rides.RideDetailScreen(e.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() }) }
