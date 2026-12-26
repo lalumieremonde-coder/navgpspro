@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = { nav.navigate("settings") },
                                 onOpenRegions = { nav.navigate("regions") },
                                 onOpenRides = { nav.navigate("rides") },
+                                onOpenTrips = { nav.navigate("trips") },
                             )
                         }
                         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenTrips = { nav.navigate("trips") }) }

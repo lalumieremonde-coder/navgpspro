@@ -54,6 +54,33 @@ class TripTracks(private val dir: File) {
     }.getOrNull()
 
     fun exists(startedAt: Long) = file(startedAt).exists()
+
+    /**
+     * Tracés sans trajet dans le journal (guidage interrompu : application fermée, téléphone éteint…) :
+     * ils sont ajoutés au journal pour rester visibles. Les tracés modifiés il y a moins de 3 min (guidage en cours) sont laissés.
+     */
+    fun recoverInto(log: TripLog): Int {
+        val known = log.trips.value.map { it.startedAt }.toSet()
+        val now = System.currentTimeMillis()
+        var n = 0
+        dir.listFiles { f -> f.name.endsWith(".json.gz") }?.forEach { f ->
+            val id = f.name.removeSuffix(".json.gz").toLongOrNull() ?: return@forEach
+            if (id in known || now - f.lastModified() < 180_000) return@forEach
+            val t = load(id) ?: return@forEach
+            if (t.points.size < 2) return@forEach
+            val meters = fr.navgps.app.core.Geo.cumulative(t.line).last()
+            if (meters < 100) return@forEach
+            val dur = (t.points.last().t - t.points.first().t).coerceAtLeast(0)
+            val dest = t.destination
+            val arrived = dest != null && fr.navgps.app.core.Geo.distance(t.line.last(), dest) < 150
+            log.add(TripRecord(startedAt = id, endedAt = id + dur, from = "Ma position", to = t.destinationName.ifBlank { "Destination" },
+                distanceMeters = meters, durationMs = dur, movingMs = t.points.zipWithNext().filter { (a, b) -> b.v > 1f || a.v > 1f }.sumOf { (a, b) -> b.t - a.t }.coerceAtMost(dur),
+                maxKmh = ((t.points.maxOfOrNull { it.v } ?: 0f) * 3.6f).toInt(), mode = t.planned?.mode?.name ?: "CAR", arrived = arrived,
+                toLat = dest?.lat, toLon = dest?.lon))
+            n++
+        }
+        return n
+    }
     fun delete(startedAt: Long) { file(startedAt).delete() }
     fun clear() { dir.listFiles()?.forEach { it.delete() } }
 

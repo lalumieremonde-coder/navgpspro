@@ -52,7 +52,8 @@ class TripLog(context: Context) {
         }
     }
 
-    fun add(t: TripRecord) = save(_trips.value + t)
+    /** Ajoute un trajet (remplace celui de même heure de départ, ex. trajet repris d'un tracé interrompu). */
+    fun add(t: TripRecord) = save(_trips.value.filterNot { it.startedAt == t.startedAt } + t)
     fun remove(t: TripRecord) = save(_trips.value.filterNot { it.startedAt == t.startedAt })
     fun clear() = save(emptyList())
 

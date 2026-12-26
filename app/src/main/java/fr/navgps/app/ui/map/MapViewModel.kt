@@ -186,6 +186,8 @@ data class TrackView(
     val plannedMeters: Double?, val realMeters: Double, val durationMs: Long, val reroutes: Int, val canReplay: Boolean,
     /** Écart maximal entre le trajet réel et l'itinéraire prévu (m), si l'itinéraire est connu. */
     val maxGapMeters: Double?,
+    /** Bilan des écarts avec l'itinéraire prévu. */
+    val report: fr.navgps.app.data.TrackReport? = null,
 )
 
 /** Erreur de route : 1 = revenir à l'itinéraire, 2 = nouvel itinéraire. */
@@ -371,6 +373,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (!fromSimulation && recording && _state.value.screen == Screen.NAVIGATION && !_state.value.simulating) {
             val tp = fr.navgps.app.data.TrackPoint(fix.position.lat, fix.position.lon, fix.timeMillis, fix.speedMps ?: 0f, fix.bearing ?: -1f)
             if (fr.navgps.app.data.TripTracks.keep(trackBuf.lastOrNull(), tp) && trackBuf.size < 40_000) trackBuf += tp
+            // Sauvegarde du tracé chaque minute : il reste même si l'application est fermée en route
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastTrackSave >= 60_000 && trackBuf.size >= 2) { lastTrackSave = nowMs; saveTrack() }
         }
         if (_state.value.simulating && !fromSimulation) return
         val eng = engine
@@ -1382,7 +1387,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             it.cameras = _state.value.routeInfos[route.mode]?.cameras.orEmpty()
         }
         trip = TripTracker(simulate)
-        if (!simulate) { trackBuf.clear(); trackReroutes.clear(); plannedAtStart = route; recording = true } else recording = false
+        if (!simulate) { trackBuf.clear(); trackReroutes.clear(); plannedAtStart = route; recording = true; lastTrackSave = System.currentTimeMillis() } else recording = false
         weatherAnnounced.clear(); weatherKindAt.clear(); roadworksAnnounced.clear(); weatherChecked = false
         rerouteTimes.clear(); lastReroutePhraseAt = 0L; followMyWayUntil = 0L
         // Trajet guidé à vélo : enregistré pour l'analyse de performance (Mes sorties à vélo)
@@ -1657,12 +1662,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val tv = withContext(Dispatchers.Default) {
                 val tr = g.tripTracks.load(startedAt) ?: return@withContext null
                 val real = tr.line
-                val step = (real.size / 2000).coerceAtLeast(1)
-                val gap = tr.planned?.let { r -> real.filterIndexed { i, _ -> i % step == 0 }
-                    .maxOfOrNull { p -> Geo.project(p, r.points, r.cumulative)?.offsetMeters ?: 0.0 } }
+                val rep = runCatching { fr.navgps.app.data.TrackAnalysis.analyse(tr) }.getOrNull()
                 TrackView(startedAt, title, tr.planned?.points.orEmpty(), real,
                     tr.planned?.distanceMeters, Geo.cumulative(real).lastOrNull() ?: 0.0,
-                    (tr.points.last().t - tr.points.first().t).coerceAtLeast(0), tr.reroutes.size, tr.planned != null, gap)
+                    if (tr.points.size >= 2) (tr.points.last().t - tr.points.first().t).coerceAtLeast(0) else 0L,
+                    tr.reroutes.size, tr.planned != null, rep?.maxGapMeters, rep)
             }
             if (tv == null) onError("Le trajet GPS de ce déplacement n'a pas été enregistré (trajets faits avant la version 1.10).")
             else _state.update { it.copy(screen = Screen.BROWSE, trackView = tv) }
@@ -1740,11 +1744,22 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             mode = st.mode.name, arrived = t.arrived, toLat = dest?.location?.lat, toLon = dest?.location?.lon)
         viewModelScope.launch(Dispatchers.IO) { runCatching { g.tripLog.add(rec) } }
         // Trajet GPS réel, avec l'itinéraire prévu au départ (Mes trajets : carte, comparaison, rejouer)
+        saveTrack()
+        recording = false
+    }
+
+    private var lastTrackSave = 0L
+    /** Un seul enregistrement de tracé à la fois (même fichier). */
+    private val trackIo = Dispatchers.IO.limitedParallelism(1)
+
+    private fun saveTrack() {
+        val st = _state.value
         val pts = trackBuf.toList(); val rr = trackReroutes.toList(); val planned = plannedAtStart
-        if (pts.size >= 2) viewModelScope.launch(Dispatchers.IO) {
-            runCatching { g.tripTracks.save(fr.navgps.app.data.TripTrack(startedAt = st.navStartMs, destination = dest?.location,
-                destinationName = dest?.name ?: t.destination, planned = planned, points = pts, reroutes = rr)) }
-        }
+        if (pts.size < 2 || st.navStartMs <= 0) return
+        val dest = st.finalDestination ?: st.selected
+        val track = fr.navgps.app.data.TripTrack(startedAt = st.navStartMs, destination = dest?.location,
+            destinationName = dest?.name.orEmpty(), planned = planned, points = pts, reroutes = rr)
+        viewModelScope.launch(trackIo) { runCatching { g.tripTracks.save(track) } }
     }
 
     fun stopNavigation() {

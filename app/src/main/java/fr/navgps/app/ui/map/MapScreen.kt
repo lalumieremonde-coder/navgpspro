@@ -72,6 +72,7 @@ import fr.navgps.app.core.LatLon
 fun MapScreen(
     onOpenSettings: () -> Unit,
     onOpenRides: () -> Unit = {},
+    onOpenTrips: () -> Unit = {},
     onOpenRegions: () -> Unit,
     vm: MapViewModel = viewModel(),
 ) {
@@ -398,6 +399,7 @@ fun MapScreen(
                 onRemoveHistory = vm::removeHistory,
                 onPickFavorite = vm::openFavorite,
                 onManagePlaces = { managePlaces = true },
+                onOpenTrips = onOpenTrips,
                 onlineResults = state.onlineResults,
                 onlineSearching = state.onlineSearching,
                 onlineMessage = state.onlineMessage,

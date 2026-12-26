@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +65,8 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -232,6 +237,7 @@ fun SearchPanel(
     onlineSearching: Boolean = false,
     onlineMessage: String? = null,
     onSearchOnline: () -> Unit = {},
+    onOpenTrips: (() -> Unit)? = null,
 ) {
     var favCategory by remember { mutableStateOf<String?>(null) }
     val idle = fr.navgps.app.search.AddressQuery.isBlankQuery(query) && nearbyCategory == null
@@ -322,6 +328,20 @@ fun SearchPanel(
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (idle) {
+                // Trajets réellement parcourus : tracé GPS, bilan des écarts, rejouer
+                if (onOpenTrips != null && !pickingOrigin && !pickingStop) item(key = "trips-link") {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(NavColors.Glass)
+                        .border(1.dp, NavColors.GlassBorder, RoundedCornerShape(14.dp)).clickable(onClick = onOpenTrips).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Route, null, tint = NavColors.Orange)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Mes trajets parcourus", style = MaterialTheme.typography.titleMedium)
+                            Text("Tracé GPS réel, bilan des écarts, rejouer", color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = NavColors.TextDim)
+                    }
+                }
                 favoriteItems(places, favCategory, { favCategory = it }, onPickFavorite, onManagePlaces)
                 historyItems(places.history.take(12), onPickHistory, onRemoveHistory)
             } else if (nearbyCategory == null) {
@@ -932,15 +952,18 @@ fun TrackViewCard(tv: TrackView, onReplay: () -> Unit, onClose: () -> Unit) {
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fermer", tint = NavColors.TextDim) }
             }
-            val min = (tv.durationMs / 60_000L)
-            val dur = if (min >= 60) "${min / 60} h ${"%02d".format(min % 60)}" else "$min min"
-            Text("Parcouru : ${Format.distanceShort(tv.realMeters)} en $dur" +
-                (tv.plannedMeters?.let { " · prévu ${Format.distanceShort(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge)
-            val extra = listOfNotNull(
-                if (tv.reroutes > 0) "${tv.reroutes} recalcul${if (tv.reroutes > 1) "s" else ""}" else "aucun recalcul",
-                tv.maxGapMeters?.let { "écart maximal ${Format.distanceShort(it)}" },
-            ).joinToString(" · ")
-            Text(extra, color = NavColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+            val rep = tv.report
+            if (rep != null) {
+                Text("Bilan par rapport à l'itinéraire prévu", color = NavColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TrackReportText.details(rep).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            } else {
+                val min = (tv.durationMs / 60_000L)
+                val dur = if (min >= 60) "${min / 60} h ${"%02d".format(min % 60)}" else "$min min"
+                Text("Parcouru : ${Format.distanceShort(tv.realMeters)} en $dur" +
+                    (tv.plannedMeters?.let { " · prévu ${Format.distanceShort(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(width = 22.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF4C8DF6)))
                 Spacer(Modifier.width(6.dp))

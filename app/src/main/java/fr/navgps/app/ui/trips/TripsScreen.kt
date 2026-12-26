@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,12 @@ fun TripsScreen(onBack: () -> Unit, onOpenMap: () -> Unit = onBack) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    // Tracés d'un guidage interrompu (application fermée en route) : repris dans le journal
+    var tracksTick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.tripTracks.recoverInto(app.tripLog) }.getOrDefault(0) }
+        if (n > 0) tracksTick++
+    }
     val day = remember { SimpleDateFormat("EEEE d MMMM yyyy", Locale.FRANCE) }
     val hour = remember { SimpleDateFormat("HH:mm", Locale.FRANCE) }
 
@@ -155,7 +162,14 @@ fun TripsScreen(onBack: () -> Unit, onOpenMap: () -> Unit = onBack) {
             }
             items(trips, key = { it.startedAt }) { t ->
                 val title = "${t.from} → ${t.to}"
-                TripRow(t, day, hour, hasTrack = remember(t.startedAt) { app.tripTracks.exists(t.startedAt) },
+                val hasTrack = remember(t.startedAt, tracksTick) { app.tripTracks.exists(t.startedAt) }
+                var report by remember(t.startedAt) { mutableStateOf<fr.navgps.app.data.TrackReport?>(null) }
+                LaunchedEffect(t.startedAt, hasTrack) {
+                    report = if (!hasTrack) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        app.tripTracks.load(t.startedAt)?.let { runCatching { fr.navgps.app.data.TrackAnalysis.analyse(it) }.getOrNull() }
+                    }
+                }
+                TripRow(t, day, hour, hasTrack = hasTrack, report = report,
                     onShow = { app.trackRequest.value = Triple("voir", t.startedAt, title); onOpenMap() },
                     onReplay = { app.trackRequest.value = Triple("rejouer", t.startedAt, title); onOpenMap() },
                 ) { app.tripLog.remove(t); app.tripTracks.delete(t.startedAt) }
@@ -174,7 +188,7 @@ fun TripsScreen(onBack: () -> Unit, onOpenMap: () -> Unit = onBack) {
 }
 
 @Composable
-private fun TripRow(t: TripRecord, day: SimpleDateFormat, hour: SimpleDateFormat, hasTrack: Boolean = false,
+private fun TripRow(t: TripRecord, day: SimpleDateFormat, hour: SimpleDateFormat, hasTrack: Boolean = false, report: fr.navgps.app.data.TrackReport? = null,
                     onShow: () -> Unit = {}, onReplay: () -> Unit = {}, onDelete: () -> Unit) {
     GlassPanel(Modifier.fillMaxWidth(), padding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -185,10 +199,14 @@ private fun TripRow(t: TripRecord, day: SimpleDateFormat, hour: SimpleDateFormat
                 Text("${Format.distanceShort(t.distanceMeters)} · ${Format.durationShort(t.durationMs)} · ${"%.0f".format(Locale.FRANCE, t.avgKmh)} km/h de moyenne · max ${t.maxKmh} km/h" +
                     if (!t.arrived) " · interrompu" else "", color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
                 // Trajet GPS enregistré (depuis 1.10) : le voir sur la carte ou le rejouer en simulation
-                if (hasTrack) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                    OutlinedButton(onClick = onShow) { Text("Voir sur la carte") }
-                    OutlinedButton(onClick = onReplay) { Text("Rejouer", color = NavColors.Orange) }
-                }
+                if (hasTrack) {
+                    report?.let { Text(fr.navgps.app.ui.map.TrackReportText.short(it), color = NavColors.Amber, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        OutlinedButton(onClick = onShow) { Text("Carte et bilan") }
+                        OutlinedButton(onClick = onReplay) { Text("Rejouer", color = NavColors.Orange) }
+                    }
+                } else Text("Pas de tracé GPS : il est enregistré pour les trajets guidés faits à partir de la version 1.10.",
+                    color = NavColors.TextDim, style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Supprimer", tint = NavColors.TextDim) }
         }
