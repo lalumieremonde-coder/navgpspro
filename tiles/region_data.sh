@@ -30,6 +30,20 @@ for src in ${SOURCES//,/ }; do
   PARTS+=("$f")
 done
 OSM_DATE=$(osmium fileinfo -g header.option.osmosis_replication_timestamp "${PARTS[0]}" | cut -c1-10)
+[ -n "$OSM_DATE" ] || OSM_DATE=$(date -u +%Y-%m-%d)
+# Emprise de la région : en-têtes Geofabrik ; les extraits du miroir OpenStreetMap France n'en ont pas,
+# elle est alors calculée sur les données (sinon regionpack s'arrête : « Emprise absente »)
+BOXES=()
+for f in "${PARTS[@]}"; do
+  b=$(osmium fileinfo -g header.boxes "$f" 2>/dev/null | head -1 | tr -d '() ')
+  if [ -z "$b" ]; then
+    echo "Pas d'emprise dans l'en-tête de $f (miroir) : calcul sur les données"
+    b=$(osmium fileinfo -e -g data.bbox "$f" | head -1 | tr -d '() ')
+  fi
+  BOXES+=("$b")
+done
+BBOX=$(python3 -c 'import sys; b=[list(map(float,x.split(","))) for x in sys.argv[1:]]; print(",".join(str(v) for v in (min(x[0] for x in b), min(x[1] for x in b), max(x[2] for x in b), max(x[3] for x in b))))' "${BOXES[@]}")
+echo "Emprise : $BBOX"
 if [ "${#PARTS[@]}" -gt 1 ]; then osmium merge "${PARTS[@]}" -o region.osm.pbf --overwrite; else cp "${PARTS[0]}" region.osm.pbf; fi
 ls -l region.osm.pbf
 
@@ -47,7 +61,7 @@ PARTLIST=$(printf "%s," "${PARTS[@]/#/$WORK/}"); PARTLIST=${PARTLIST%,}
 BANLIST=$(printf "%s," "${BANFILES[@]:-}"); BANLIST=${BANLIST%,}
 JAVA_OPTS="-Xmx$(( $(free -g | awk '/Mem:/{print $2}') * 3 / 4 ))g" \
   "$REGIONPACK" --out "$WORK/pack" --work "$WORK/tmp" --pbf "$WORK/region.osm.pbf" --parts "$PARTLIST" \
-  --ban "$BANLIST" --steps "$STEPS"
+  --ban "$BANLIST" --steps "$STEPS" --bbox "$BBOX"
 rm -f "${PARTS[@]}" region.osm.pbf adresses-*.csv.gz
 
 # 4. Fichiers publiés : bases compressées (gzip), découpe en morceaux de 1,9 Go (limite GitHub : 2 Go)
