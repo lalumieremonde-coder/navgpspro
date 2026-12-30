@@ -34,6 +34,13 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_OPEN_RIDES, false)) openRides = true
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        // Application quittée : le guidage en cours continue (notification) ; sinon le GPS est coupé
+        // (sauf si l'écran de la voiture est ouvert)
+        if (isFinishing) { (application as NavGpsApp).phoneUi = false; (application as NavGpsApp).releaseGpsIfIdle() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen() // écran système (Android 12+) puis écran animé avec l'image NavGPS
         enableEdgeToEdge(
@@ -41,6 +48,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        (application as NavGpsApp).phoneUi = true
         openRegions = intent?.getBooleanExtra(fr.navgps.app.data.MapUpdates.EXTRA_REGIONS, false) == true
         openRides = intent?.getBooleanExtra(EXTRA_OPEN_RIDES, false) == true
         (application as NavGpsApp).mapUpdates.resumePendingIfReady()

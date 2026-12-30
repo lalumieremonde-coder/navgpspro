@@ -294,6 +294,35 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Localisation ----------
 
+    /** GPS coupé quand plus aucun écran n'est ouvert (téléphone, voiture) et qu'aucun guidage n'est en cours. */
+    fun stopLocationIfIdle() {
+        if (_state.value.screen == Screen.NAVIGATION) return
+        locationJob?.cancel(); locationJob = null
+    }
+
+    /**
+     * Android Auto : départ choisi sur l'écran de la voiture (favori ou destination récente). Itinéraire voiture
+     * calculé puis guidage lancé directement, sans les questions du téléphone (parking, arrêts).
+     */
+    fun startFromCar(pick: () -> Unit, onError: (String) -> Unit) {
+        if (_state.value.screen == Screen.NAVIGATION) stopNavigation()
+        startLocation()
+        if (_state.value.mode != TravelMode.CAR) _state.update { it.copy(mode = TravelMode.CAR) }
+        pick()
+        viewModelScope.launch {
+            // Favori « trajet complet » : l'itinéraire mémorisé est déjà là ; sinon, calcul
+            if (_state.value.screen == Screen.PLACE) computeRoutes(keepMode = true)
+            val st = kotlinx.coroutines.withTimeoutOrNull(ROUTE_TIMEOUT_MS + 5_000) {
+                _state.first { (it.screen == Screen.ROUTE_PREVIEW && it.route != null && !it.routing) || it.routeError != null }
+            }
+            when {
+                st == null -> onError("Calcul de l'itinéraire trop long.")
+                st.routeError != null && st.route == null -> onError(st.routeError)
+                else -> { _state.update { it.copy(stopsAsked = true, parkingAsked = true) }; startNavigation(false) }
+            }
+        }
+    }
+
     fun startLocation() {
         if (locationJob != null) return
         g.location.lastKnown()?.let { onFix(it, fromSimulation = false) }
@@ -1400,6 +1429,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             tripSummary = null, offRoute = null, rerouting = false,
             sim = it.sim.copy(paused = false, along = 0.0, avgSpeedMps = avg, factor = settings.value.simFactor.coerceIn(1f, 20f)), navStartMs = System.currentTimeMillis()) }
         if (!simulate) startGpsWatch()
+        // Guidage réel : service au premier plan (notification), le GPS continue écran éteint ou sur l'écran de la voiture
+        if (!simulate) fr.navgps.app.navigation.NavigationService.start(getApplication(), _state.value.selected?.name.orEmpty())
         if (simulate) { if (replayTrack != null) startReplay() else startSimulation() }
         else if (route.mode == TravelMode.CAR && settings.value.tomtomKey.isNotBlank()) {
             // État de la circulation au départ, puis toutes les 5 minutes tant que le trafic est affiché
@@ -1781,6 +1812,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.gpsLost) _state.update { it.copy(gpsLost = false) }
         trip = null
         engine = null
+        fr.navgps.app.navigation.NavigationService.stop(getApplication())
         g.voice.stop()
         sum?.let { g.voice.speak("Navigation arrêtée. " + travelledPhrase(it), urgent = false) }
         _state.update { it.copy(screen = if (it.routes.isNotEmpty()) Screen.ROUTE_PREVIEW else Screen.BROWSE, nav = null,

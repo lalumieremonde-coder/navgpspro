@@ -19,7 +19,17 @@ import org.maplibre.android.MapLibre
 import java.util.concurrent.TimeUnit
 
 /** Conteneur d'objets partagés (injection de dépendances manuelle). */
-class NavGpsApp : Application() {
+class NavGpsApp : Application(), androidx.lifecycle.ViewModelStoreOwner {
+    // Guidage partagé par l'écran du téléphone et celui de la voiture (Android Auto) : un seul modèle pour toute l'application
+    override val viewModelStore = androidx.lifecycle.ViewModelStore()
+    val mapViewModel: fr.navgps.app.ui.map.MapViewModel by lazy {
+        androidx.lifecycle.ViewModelProvider(this, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(this))[fr.navgps.app.ui.map.MapViewModel::class.java]
+    }
+    /** Écrans ouverts : téléphone (activité) et voiture (Android Auto). Sans écran ni guidage, le GPS est coupé. */
+    @Volatile var phoneUi = false
+    @Volatile var carUi = false
+    fun releaseGpsIfIdle() { if (!phoneUi && !carUi) mapViewModel.stopLocationIfIdle() }
+
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val http by lazy {

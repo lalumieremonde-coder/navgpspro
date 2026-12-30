@@ -74,7 +74,7 @@ fun MapScreen(
     onOpenRides: () -> Unit = {},
     onOpenTrips: () -> Unit = {},
     onOpenRegions: () -> Unit,
-    vm: MapViewModel = viewModel(),
+    vm: MapViewModel = (androidx.compose.ui.platform.LocalContext.current.applicationContext as fr.navgps.app.NavGpsApp).mapViewModel,
 ) {
     val context = LocalContext.current
     val state by vm.state.collectAsState()

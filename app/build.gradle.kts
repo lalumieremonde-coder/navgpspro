@@ -14,8 +14,8 @@ android {
         applicationId = "fr.navgps.pro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "1.10.2"
+        versionCode = 37
+        versionName = "1.11.0"
         // URL du catalogue de régions (modifiable aussi dans les Réglages de l'application).
         buildConfigField("String", "DEFAULT_CATALOG_URL", "\"\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -76,6 +76,8 @@ dependencies {
 
     // Carte : MapLibre Native (libre, sans clé), tuiles vectorielles PMTiles hors ligne
     implementation("org.maplibre.gl:android-sdk:13.8.0")
+    // Android Auto (écran de la voiture) : bibliothèque Car App, modèle « navigation »
+    implementation("androidx.car.app:app:1.7.0")
 
     // Routage hors ligne : Valhalla (valhalla-mobile, MIT), sur des tuiles préparées chaque semaine sur GitHub.
     implementation("io.github.rallista:valhalla-mobile:0.6.6")
