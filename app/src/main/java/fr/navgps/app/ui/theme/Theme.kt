@@ -81,7 +81,36 @@ fun NavGpsTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, typography = type, shapes = shapes) {
         // Texte clair par défaut partout (sans cela, un texte posé hors d'une « Surface » sort en noir)
         androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides NavColors.Text, content = content,
+            androidx.compose.material3.LocalContentColor provides NavColors.Text,
+            androidx.compose.ui.platform.LocalDensity provides adaptiveDensity(),
+            content = content,
         )
     }
+}
+
+/** Écran de référence : Xiaomi Mi 11 (411 dp de large), sur lequel tailles et positions ont été réglées. */
+const val REF_WIDTH_DP = 411f
+const val REF_HEIGHT_DP = 820f
+/** Taille de texte du téléphone prise en compte au plus (au-delà, les textes et boutons se chevauchent). */
+const val MAX_FONT_SCALE = 1.1f
+
+/**
+ * Adaptation à l'écran : sur un écran plus étroit ou plus court que l'écran de référence (en dp, selon la
+ * résolution et la « taille d'affichage » du téléphone), tout est réduit dans la même proportion, pour garder
+ * la disposition réglée sur le Mi 11 ; la taille de texte du téléphone est limitée. Sur un écran aussi grand
+ * ou plus grand, rien ne change.
+ */
+@Composable
+fun adaptiveDensity(): androidx.compose.ui.unit.Density {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    val conf = androidx.compose.ui.platform.LocalConfiguration.current
+    val w = conf.screenWidthDp.toFloat(); val h = conf.screenHeightDp.toFloat()
+    val scale = when {
+        w <= 0f || h <= 0f -> 1f
+        h >= w -> minOf(1f, w / REF_WIDTH_DP, h / REF_HEIGHT_DP)
+        // Paysage : la hauteur utile du Mi 11 est d'environ 380 dp (barre d'état déduite)
+        else -> minOf(1f, w / REF_HEIGHT_DP, h / 370f)
+    }.coerceAtLeast(0.72f)
+    val font = d.fontScale.coerceAtMost(MAX_FONT_SCALE)
+    return if (scale == 1f && font == d.fontScale) d else androidx.compose.ui.unit.Density(d.density * scale, font)
 }

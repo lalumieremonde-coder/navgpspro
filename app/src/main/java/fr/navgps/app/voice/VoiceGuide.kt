@@ -167,8 +167,10 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
         executor.execute {
             if (generation.get() != myGen || System.currentTimeMillis() - queuedAt > maxAgeMs) return@execute
             runCatching {
+                val remote = AudioOut.isRemote(context, audioManager, attributes)
                 audioManager.requestAudioFocus(focusRequest)
-                AlertSounds.playBlocking(context, id, volume.coerceAtMost(1f))
+                AudioOut.sleep(AudioOut.leadMs(remote), { false })
+                AlertSounds.playBlocking(context, id, volume.coerceAtMost(1f), extraMs = if (remote) AudioOut.tailMs(true) else 0L)
                 audioManager.abandonAudioFocusRequest(focusRequest)
             }
         }
@@ -181,6 +183,8 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
         val norm = if (peak > 0.01f) (0.9f / peak).coerceIn(1f, 4f) else 1f
         return norm * volume
     }
+
+    private var lastRemoteDevice: Int? = -1
 
     private fun speakPiper(engine: OfflineTts, text: String, myGen: Long) {
         try {
@@ -201,12 +205,16 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
                 .build()
             track.write(pcm, 0, pcm.size)
             currentTrack = track
+            val remote = AudioOut.isRemote(context, audioManager, attributes)
+            val cancelled = { generation.get() != myGen }
             audioManager.requestAudioFocus(focusRequest)
+            // Android Auto / Bluetooth : laisser la voiture ouvrir son canal avant de parler
+            AudioOut.sleep(AudioOut.leadMs(remote), cancelled)
             track.play()
-            // Attendre la fin de la lecture (ou un arrêt complet)
-            val durationMs = pcm.size * 1000L / audio.sampleRate
-            val end = System.currentTimeMillis() + durationMs + 150
-            while (System.currentTimeMillis() < end && generation.get() == myGen) Thread.sleep(40)
+            // Attendre la fin RÉELLE de la lecture (sortie lointaine : plusieurs centaines de ms de retard), puis une marge
+            AudioOut.awaitEnd(track, pcm.size, audio.sampleRate, remote, cancelled)
+            AudioOut.sleep(AudioOut.tailMs(remote), cancelled)
+            if (remote) { val dev = runCatching { track.routedDevice?.type }.getOrNull(); if (dev != lastRemoteDevice) { lastRemoteDevice = dev; note("sortie voiture / Bluetooth (type $dev)") } }
             runCatching { track.stop() }
             track.release()
             if (currentTrack === track) currentTrack = null
@@ -238,6 +246,11 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
             enhancer?.enabled = true
             params.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sessionId)
         }
+        // Focus audio pendant la phrase : sans lui, Android Auto n'ouvre pas le canal « guidage » de la voiture
+        val remote = AudioOut.isRemote(context, audioManager, attributes)
+        val cancelled = { generation.get() != myGen }
+        runCatching { audioManager.requestAudioFocus(focusRequest) }
+        AudioOut.sleep(AudioOut.leadMs(remote), cancelled)
         tts.speak(text, TextToSpeech.QUEUE_ADD, params, "nav-${System.nanoTime()}")
         // Attendre la fin de la phrase avant la suivante (elle n'est jamais coupée)
         val start = System.currentTimeMillis()
@@ -246,6 +259,8 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
             if (!tts.isSpeaking && System.currentTimeMillis() - start > 600) break
             Thread.sleep(50)
         }
+        AudioOut.sleep(if (remote) AudioOut.tailMs(true) else 0L, cancelled)
+        runCatching { audioManager.abandonAudioFocusRequest(focusRequest) }
     }
 
     private fun stopCurrent() {

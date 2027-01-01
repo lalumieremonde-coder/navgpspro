@@ -109,7 +109,7 @@ object AlertSounds {
         .build()
 
     /** Joue le son [id] et attend sa fin (au plus [maxMs]). À appeler hors du fil principal. */
-    fun playBlocking(context: Context, id: String, volume: Float = 1f, maxMs: Long = 6_000) {
+    fun playBlocking(context: Context, id: String, volume: Float = 1f, maxMs: Long = 6_000, extraMs: Long = 0) {
         when {
             id == "none" -> return
             id.startsWith("uri:") -> runCatching {
@@ -121,9 +121,10 @@ object AlertSounds {
                 mp.start()
                 val end = System.currentTimeMillis() + minOf(maxMs, mp.duration.toLong().coerceAtLeast(300))
                 while (mp.isPlaying && System.currentTimeMillis() < end) Thread.sleep(40)
+                if (extraMs > 0) Thread.sleep(extraMs) // sortie lointaine (voiture) : fin réellement jouée
                 runCatching { mp.stop() }
                 mp.release()
-            }.onFailure { playBlocking(context, "tone:0", volume, maxMs) }
+            }.onFailure { playBlocking(context, "tone:0", volume, maxMs, extraMs) }
             else -> runCatching {
                 val idx = (id.removePrefix("tone:").toIntOrNull() ?: 0).coerceIn(0, sounds.size - 1)
                 val pcm = pcm(idx)
@@ -137,7 +138,7 @@ object AlertSounds {
                 track.write(pcm, 0, pcm.size)
                 track.setVolume(volume.coerceIn(0f, 1f))
                 track.play()
-                Thread.sleep(minOf(maxMs, pcm.size * 1000L / RATE + 80))
+                Thread.sleep(minOf(maxMs, pcm.size * 1000L / RATE + 80) + extraMs)
                 runCatching { track.stop() }
                 track.release()
             }
