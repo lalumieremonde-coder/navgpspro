@@ -55,7 +55,7 @@ object CrashReporter {
 
     private fun header(ctx: Context): String {
         val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
-        return "NavGPS Pro $v · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+        return "NavGPS Pro $v (version au moment du rapport) · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
             "Date : ${java.util.Date()}\n"
     }
 
@@ -80,15 +80,26 @@ object CrashReporter {
             stamp(ctx).writeText(System.currentTimeMillis().toString())
             if (since > 0) for (x in exits) {
                 if (x.timestamp <= since) continue
+                // Fermeture par Android faute de mémoire alors que l'application était en arrière-plan (ni affichée,
+                // ni en guidage) : ce n'est pas un plantage, Android libère de la place ; rien à signaler
+                val background = x.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED
+                if (x.reason == ApplicationExitInfo.REASON_LOW_MEMORY && background) continue
                 val kind = when (x.reason) {
                     ApplicationExitInfo.REASON_CRASH_NATIVE -> "Plantage natif"
                     ApplicationExitInfo.REASON_ANR -> "Blocage (ANR)"
-                    ApplicationExitInfo.REASON_LOW_MEMORY -> "Mémoire insuffisante"
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "Fermée par Android : mémoire du téléphone insuffisante"
                     ApplicationExitInfo.REASON_CRASH -> if (parts.isEmpty()) "Plantage" else null
                     else -> null
                 } ?: continue
                 val trace = runCatching { x.traceInputStream?.use { it.readBytes().decodeToString().take(12_000) } }.getOrNull() ?: ""
-                parts += header(ctx) + "$kind : ${x.description ?: ""}\n$trace"
+                val state = when {
+                    x.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "affichée à l'écran"
+                    x.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> "guidage en arrière-plan"
+                    x.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "visible"
+                    else -> "en arrière-plan"
+                }
+                parts += header(ctx) + "Survenu le : ${java.util.Date(x.timestamp)} (application $state, " +
+                    "mémoire utilisée ${x.pss / 1024} Mo)\n$kind${x.description?.let { " : $it" } ?: ""}\n$trace"
             }
         }
         return parts.joinToString("\n\n----\n\n").ifBlank { null }

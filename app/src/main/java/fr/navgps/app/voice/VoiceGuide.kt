@@ -47,7 +47,23 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
 
     /** Sélectionne la voix (id du catalogue ou VoiceCatalog.ANDROID_TTS). */
     fun selectVoice(voiceId: String) {
+        wantedVoice = voiceId
         executor.execute { loadVoice(voiceId) }
+    }
+
+    /** Voix choisie (rechargée au besoin après une libération de mémoire). */
+    @Volatile private var wantedVoice: String? = null
+
+    /**
+     * Android manque de mémoire et l'application est en arrière-plan sans guidage : le modèle de la voix
+     * (jusqu'à 130 Mo) est libéré ; il est rechargé à la prochaine annonce.
+     */
+    fun trimMemory() {
+        executor.execute {
+            if (piper == null) return@execute
+            piper?.release(); piper = null; piperVoiceId = null; piperInfo = null
+            log("info", "voix libérée de la mémoire (application en arrière-plan)")
+        }
     }
 
     /** Voix Android choisie (nom), ou null = voix française par défaut du téléphone. */
@@ -140,6 +156,8 @@ class VoiceGuide(private val context: Context, private val voiceStore: VoiceStor
                 val t0 = if (refresh != null && waited > 2_000) runCatching { refresh() }.getOrNull() ?: run { log("plus utile après ${waited / 1000} s", text0); return@execute } else text0
                 val text = fr.navgps.app.navigation.SpeechText.forSpeech(t0)
                 val start = System.currentTimeMillis()
+                // Voix libérée pendant que l'application était en arrière-plan : rechargée
+                if (piper == null) wantedVoice?.let { w -> if (VoiceCatalog.byId(w) != null) runCatching { loadVoice(w) } }
                 val engine = piper
                 if (engine != null) speakPiper(engine, text, myGen) else speakAndroid(text, myGen)
                 log("dite (attente ${waited / 1000} s, durée ${(System.currentTimeMillis() - start) / 1000} s)", t0)

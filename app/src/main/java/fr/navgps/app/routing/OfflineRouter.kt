@@ -69,6 +69,9 @@ class OfflineRouter(private val engineFactory: (File) -> ValhallaEngine) {
     @Synchronized
     fun close(regionId: String) { (junctions.remove(regionId) as? JunctionDb)?.close() }
 
+    /** Android manque de mémoire (application en arrière-plan, pas de guidage) : copies en mémoire des carrefours libérées. */
+    fun trimCaches() { junctions.values.forEach { (it as? JunctionDb)?.trim() } }
+
     fun hasJunctions(regionId: String) = junctions.containsKey(regionId)
     fun junctionsFor(regionId: String): JunctionLookup? =
         if (regionId.startsWith(MultiRegionPlanner.MULTI)) MultiRegionPlanner.regionsOf(regionId).mapNotNull { junctions[it] }

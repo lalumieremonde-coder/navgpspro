@@ -9,15 +9,21 @@ class JunctionDb private constructor(private val db: SQLiteDatabase) : JunctionL
 
     override val dataVersion: Int = runCatching { db.version.coerceAtLeast(1) }.getOrDefault(1)
 
-    /** Toute la base en mémoire (chargée une fois, à la première recherche). */
-    private val grid: JunctionGrid by lazy {
+    /** Toute la base en mémoire (chargée à la première recherche ; libérée si Android manque de mémoire). */
+    @Volatile private var gridCache: JunctionGrid? = null
+    private val grid: JunctionGrid get() = gridCache ?: synchronized(this) { gridCache ?: loadGrid().also { gridCache = it } }
+
+    /** Libère la copie en mémoire (elle sera relue au besoin). */
+    fun trim() { gridCache = null }
+
+    private fun loadGrid(): JunctionGrid {
         val rows = ArrayList<JunctionRec>()
         synchronized(db) {
             db.rawQuery("SELECT kind, lat, lon, bearing, value FROM junctions", null).use { c ->
                 while (c.moveToNext()) rows += JunctionRec(c.getString(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getString(4) ?: "")
             }
         }
-        JunctionGrid(rows.asSequence(), dataVersion)
+        return JunctionGrid(rows.asSequence(), dataVersion)
     }
 
     override fun near(kind: String, p: LatLon, radiusM: Double): List<JunctionRec> = grid.near(kind, p, radiusM)

@@ -22,12 +22,24 @@ import java.util.concurrent.TimeUnit
 class NavGpsApp : Application(), androidx.lifecycle.ViewModelStoreOwner {
     // Guidage partagé par l'écran du téléphone et celui de la voiture (Android Auto) : un seul modèle pour toute l'application
     override val viewModelStore = androidx.lifecycle.ViewModelStore()
-    val mapViewModel: fr.navgps.app.ui.map.MapViewModel by lazy {
+    private val mapVmLazy = lazy {
         androidx.lifecycle.ViewModelProvider(this, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(this))[fr.navgps.app.ui.map.MapViewModel::class.java]
     }
+    val mapViewModel: fr.navgps.app.ui.map.MapViewModel by mapVmLazy
     /** Écrans ouverts : téléphone (activité) et voiture (Android Auto). Sans écran ni guidage, le GPS est coupé. */
     @Volatile var phoneUi = false
     @Volatile var carUi = false
+    /** Android manque de mémoire : hors guidage, on libère la voix et les copies en mémoire (sinon Android ferme l'application). */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && level != android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) return
+        val navigating = mapVmLazy.isInitialized() && runCatching { mapViewModel.state.value.screen == fr.navgps.app.ui.map.Screen.NAVIGATION }.getOrDefault(true)
+        if (navigating || carUi) return
+        runCatching { voice.trimMemory() }
+        runCatching { router.trimCaches() }
+    }
+
     fun releaseGpsIfIdle() { if (!phoneUi && !carUi) mapViewModel.stopLocationIfIdle() }
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
